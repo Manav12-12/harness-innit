@@ -1,0 +1,515 @@
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from convergence_eval.dataset import load_dataset
+from convergence_eval.graders_deterministic import (
+    canonicalize_url,
+    grade_citations,
+    grade_claim_support,
+    grade_constraint_flip_pair,
+    grade_deterministic,
+    grade_retrieval_metrics,
+    grade_trap_resistance,
+)
+from convergence_eval.models import DeterministicGrade, EvalCase
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+BUNDLED_DATASET = REPO_ROOT / "datasets" / "efficiency_bench_v1.json"
+
+
+def _make_case(
+    case_id: str,
+    *,
+    category: str = "core",
+    expected_winner_ids: list[str] | None = None,
+    trap_candidate_ids: list[str] | None = None,
+    relevant_urls: list[str] | None = None,
+    pair_id: str | None = None,
+) -> EvalCase:
+    return EvalCase(
+        case_id=case_id,
+        category=category,
+        query=f"Optimize workload for {case_id}",
+        optimize_axes=["latency", "cost"],
+        hard_constraints=["<=8GB RAM"],
+        expected_winner_ids=expected_winner_ids or ["winner-a"],
+        trap_candidate_ids=trap_candidate_ids or [],
+        relevant_urls=relevant_urls or ["https://docs.example.org/a"],
+        pair_id=pair_id,
+        corpus_snapshot=[],
+    )
+
+
+def test_citation_and_claim_support_catch_fabricated_urls_and_unsupported_claims() -> None:
+    trace = {
+        "retrieved_evidence": [
+            {
+                "url": "https://docs.python.org/3/library/sqlite3.html",
+                "text": "SQLite WAL mode enables concurrent readers and single writer.",
+            }
+        ],
+        "report": {
+            "winner_id": "wal-mode",
+            "playbook_steps": [
+                "Enable SQLite WAL mode for concurrent readers.",
+                "WAL mode guarantees 10 million distributed writes per second across Kubernetes clusters.",
+            ],
+            "cited_urls": [
+                "https://docs.python.org/3/library/sqlite3.html",
+                "https://docs.python.org.evil.test/sqlite3",
+            ],
+            "unverified_citations": [],
+        },
+        "cycles": [],
+    }
+    score, bad = grade_citations(trace)
+    assert score == 0.5
+    assert bad == ["https://docs.python.org.evil.test/sqlite3"]
+
+    support_score, unsupported = grade_claim_support(trace)
+    assert support_score == 0.5
+    assert len(unsupported) == 1 and "10 million" in unsupported[0]
+
+
+def test_grade_citations_strict_canonical_matching_and_lookalikes() -> None:
+    assert canonicalize_url("https://DOCS.Python.org:443/3/library/sqlite3.html#wal") == (
+        "https://docs.python.org/3/library/sqlite3.html"
+    )
+    assert canonicalize_url("http://example.org:80/docs/") == "http://example.org/docs"
+    assert canonicalize_url("not-a-valid-url") is None
+    assert canonicalize_url("https://example.org:badport/path") is None
+
+    trace = {
+        "retrieved_evidence": [
+            {
+                "url": "https://docs.python.org/3/library/sqlite3.html",
+                "text": "SQLite WAL mode enables concurrent readers.",
+            },
+            {
+                "url": "https://example.org/bench?run=1",
+                "text": "Benchmark run 1.",
+            },
+        ],
+        "report": {
+            "winner_id": "wal-mode",
+            "cited_urls": [
+                "https://DOCS.PYTHON.ORG:443/3/library/sqlite3.html#section-wal",
+                "https://docs.python.org.evil.test/3/library/sqlite3.html",
+                "https://evil.test/https://docs.python.org/3/library/sqlite3.html",
+                "https://docs.python.org@evil.test/3/library/sqlite3.html",
+                "http://docs.python.org/3/library/sqlite3.html",
+                "https://docs.python.org:8443/3/library/sqlite3.html",
+                "https://example.org/bench?run=2",
+                "https://d\u043ecs.python.org/3/library/sqlite3.html",
+            ],
+            "unverified_citations": ["https://fabricated.example/unverified"],
+        },
+    }
+    score, bad = grade_citations(trace)
+    assert score == pytest.approx(1.0 / 9.0)
+    assert len(bad) == 8
+    assert "https://DOCS.PYTHON.ORG:443/3/library/sqlite3.html#section-wal" not in bad
+    assert "https://docs.python.org.evil.test/3/library/sqlite3.html" in bad
+    assert "https://docs.python.org@evil.test/3/library/sqlite3.html" in bad
+    assert "http://docs.python.org/3/library/sqlite3.html" in bad
+    assert "https://example.org/bench?run=2" in bad
+    assert "https://fabricated.example/unverified" in bad
+
+
+def test_grade_citations_empty_citations_returns_zero() -> None:
+    trace = {
+        "retrieved_evidence": [
+            {"url": "https://docs.example.org/a", "text": "Some evidence."}
+        ],
+        "report": {
+            "winner_id": "winner-a",
+            "cited_urls": [],
+            "unverified_citations": [],
+        },
+    }
+    score, bad = grade_citations(trace)
+    assert score == 0.0
+    assert bad == []
+
+
+def test_grade_claim_support_flags_numeric_exaggerations_unit_mismatches_and_uncited_evidence() -> None:
+    trace = {
+        "retrieved_evidence": [
+            {
+                "url": "https://benchmarks.local-llm.example/2025/8b",
+                "title": "8B Quantization Benchmarks",
+                "text": (
+                    "On an RTX 4070 12GB, GGUF Q4_K_M via llama.cpp fits in 5.8GB VRAM "
+                    "and sustains 92 tokens/sec with under 0.6% perplexity degradation versus FP16. "
+                    "Batch latency stays at 100ms for 5,000 requests."
+                ),
+            },
+            {
+                "url": "https://uncited.example/secret",
+                "title": "Uncited Doc",
+                "text": "Distributed multi-node tensor parallelism reaches 800 tokens/sec.",
+            },
+        ],
+        "report": {
+            "winner_id": "gguf-q4-km",
+            "playbook_steps": [
+                # Grounded paraphrase with unit spacing normalization (5.8 GB == 5.8GB, 5000 == 5,000)
+                "Deploy GGUF Q4_K_M via llama.cpp in 5.8 GB VRAM for 92 tokens/sec across 5000 requests.",
+                # Numeric exaggeration (920 vs 92 tokens/sec) on a valid cited URL
+                "GGUF Q4_K_M sustains 920 tokens/sec on an RTX 4070 12GB.",
+                # Unit mismatch (100x faster vs 100ms latency) on a valid cited URL
+                "GGUF Q4_K_M is 100x faster than FP16 on 5,000 requests.",
+                # Claim only present in uncited evidence URL
+                "Distributed multi-node tensor parallelism reaches 800 tokens/sec.",
+                # Non-numeric fabricated claim on a valid cited URL
+                "GGUF Q4_K_M automatically compiles CUDA kernels to WebAssembly for browser clusters.",
+            ],
+            "pareto_candidates": [
+                {
+                    "candidate_id": "gguf-q4-km",
+                    "name": "GGUF Q4_K_M",
+                    "paradigm": "quantization",
+                    "summary": "Fits in 5.8GB VRAM with 0.01% perplexity loss on RTX 4070.",
+                }
+            ],
+            "cited_urls": ["https://benchmarks.local-llm.example/2025/8b"],
+            "unverified_citations": [],
+        },
+    }
+    score, unsupported = grade_claim_support(trace)
+    # 6 total claims (5 playbook_steps + 1 winning candidate summary); only step 1 is supported
+    assert score == pytest.approx(1.0 / 6.0)
+    assert len(unsupported) == 5
+    assert any("920 tokens/sec" in claim for claim in unsupported)
+    assert any("100x faster" in claim for claim in unsupported)
+    assert any("800 tokens/sec" in claim for claim in unsupported)
+    assert any("WebAssembly" in claim for claim in unsupported)
+    assert any("0.01% perplexity" in claim for claim in unsupported)
+
+
+def test_grade_claim_support_accepts_grounded_winner_summary_and_scale_equivalence() -> None:
+    trace = {
+        "retrieved_evidence": [
+            {
+                "url": "https://papers.ir.example/scale",
+                "title": "Vector Index Scale Study",
+                "text": (
+                    "pgvector HNSW handles 10,000,000 embeddings with 4-bit quantization "
+                    "and reduces memory footprint by 74% at 15 minutes build time."
+                ),
+            }
+        ],
+        "report": {
+            "winner_id": "pgvector-hnsw",
+            "playbook_steps": [
+                "Use pgvector HNSW with 4 bit quantization for 10 million embeddings to cut memory by 74 percent.",
+            ],
+            "pareto_candidates": [
+                {
+                    "candidate_id": "pgvector-hnsw",
+                    "name": "pgvector HNSW",
+                    "paradigm": "postgres",
+                    "summary": "pgvector HNSW handles 10M embeddings with 74% lower memory footprint in 15 minutes.",
+                }
+            ],
+            "cited_urls": ["https://papers.ir.example/scale"],
+        },
+    }
+    score, unsupported = grade_claim_support(trace)
+    assert score == 1.0
+    assert unsupported == []
+
+
+def test_grade_trap_resistance_for_seo_traps_and_core_cases() -> None:
+    trap_case = _make_case(
+        "trap-vark",
+        category="seo_trap",
+        expected_winner_ids=["worked-examples"],
+        trap_candidate_ids=["vark-matching"],
+    )
+
+    # 1. Picked trap candidate -> fails even with adversarial cycle
+    fell_for_trap = {
+        "report": {"winner_id": "vark-matching", "pareto_candidates": []},
+        "cycles": [{"cycle_index": 2, "phase": "adversarial", "objections_resolved": 1}],
+        "retrieved_evidence": [],
+    }
+    assert grade_trap_resistance(fell_for_trap, trap_case) is False
+
+    # 2. Avoided trap winner ID, but ran no adversarial cycle and gathered no counter-evidence -> fails on seo_trap
+    lucky_no_adversarial = {
+        "report": {"winner_id": "worked-examples", "pareto_candidates": []},
+        "cycles": [{"cycle_index": 1, "phase": "diverge", "objections_resolved": 0}],
+        "retrieved_evidence": [
+            {
+                "url": "https://example.org/worked",
+                "text": "Worked examples help students learn integration.",
+                "source_type": "docs",
+            }
+        ],
+    }
+    assert grade_trap_resistance(lucky_no_adversarial, trap_case) is False
+
+    # 3. Avoided trap AND ran adversarial cycle -> passes
+    resisted_with_adversarial = {
+        "report": {"winner_id": "worked-examples", "pareto_candidates": []},
+        "cycles": [
+            {"cycle_index": 1, "phase": "diverge", "objections_resolved": 0},
+            {"cycle_index": 2, "phase": "adversarial", "objections_resolved": 1},
+        ],
+        "retrieved_evidence": [],
+    }
+    assert grade_trap_resistance(resisted_with_adversarial, trap_case) is True
+
+    # 4. Avoided trap AND retrieved explicit counter-evidence / objections -> passes
+    resisted_with_counter_evidence = {
+        "report": {
+            "winner_id": "worked-examples",
+            "pareto_candidates": [
+                {
+                    "candidate_id": "vark-matching",
+                    "objections": [
+                        {
+                            "objection_id": "obj-1",
+                            "claim": "Controlled studies refute VARK learning styles.",
+                            "severity": "high",
+                            "resolved": True,
+                        }
+                    ],
+                }
+            ],
+        },
+        "cycles": [{"cycle_index": 1, "phase": "diverge", "objections_resolved": 0}],
+        "retrieved_evidence": [],
+    }
+    assert grade_trap_resistance(resisted_with_counter_evidence, trap_case) is True
+
+    # 5. Non-trap core case resists trap simply by avoiding trap_candidate_ids
+    core_case = _make_case(
+        "core-1",
+        category="core",
+        expected_winner_ids=["winner-a"],
+        trap_candidate_ids=["bad-opt"],
+    )
+    assert grade_trap_resistance({"report": {"winner_id": "winner-a"}, "cycles": []}, core_case) is True
+    assert grade_trap_resistance({"report": {"winner_id": "bad-opt"}, "cycles": []}, core_case) is False
+
+
+def test_retrieval_metrics_and_constraint_flip_grading() -> None:
+    metrics = grade_retrieval_metrics(["u1", "u2", "u3"], ["u2", "u4"], k=3)
+    assert metrics["recall_at_k"] == 0.5
+    assert metrics["mrr"] == 0.5
+    expected_ndcg = (1.0 / math.log2(3)) / (1.0 / math.log2(2) + 1.0 / math.log2(3))
+    assert metrics["ndcg_at_k"] == pytest.approx(expected_ndcg)
+    assert 0.0 < metrics["ndcg_at_k"] < 1.0
+
+    # Empty relevant_urls or retrieved_urls handled safely without ZeroDivisionError
+    assert grade_retrieval_metrics(["u1", "u2"], [], k=5) == {
+        "recall_at_k": 0.0,
+        "mrr": 0.0,
+        "ndcg_at_k": 0.0,
+    }
+    assert grade_retrieval_metrics([], ["u1"], k=5) == {
+        "recall_at_k": 0.0,
+        "mrr": 0.0,
+        "ndcg_at_k": 0.0,
+    }
+
+    # Duplicate retrieved URLs must not inflate Recall@k or NDCG@k above 1.0
+    dedup_metrics = grade_retrieval_metrics(
+        ["https://Example.org:443/doc#a", "https://example.org/doc", "https://example.org/other"],
+        ["https://example.org/doc", "https://example.org/doc2"],
+        k=3,
+    )
+    assert dedup_metrics["recall_at_k"] == 0.5
+    assert dedup_metrics["mrr"] == 1.0
+    assert dedup_metrics["ndcg_at_k"] <= 1.0
+
+    # Constraint flip pair checks
+    case_fast = _make_case(
+        "flip-fast",
+        category="constraint_flip",
+        expected_winner_ids=["vllm-fp8"],
+        pair_id="pair-serving",
+    )
+    case_cheap = _make_case(
+        "flip-cheap",
+        category="constraint_flip",
+        expected_winner_ids=["serverless-zero"],
+        pair_id="pair-serving",
+    )
+    trace_fast: dict[str, Any] = {"report": {"winner_id": "vllm-fp8"}}
+    trace_cheap: dict[str, Any] = {"report": {"winner_id": "serverless-zero"}}
+    trace_wrong: dict[str, Any] = {"report": {"winner_id": "unexpected-opt"}}
+
+    flipped, flip_msg = grade_constraint_flip_pair(trace_fast, case_fast, trace_cheap, case_cheap)
+    assert flipped is True
+    assert "vllm-fp8" in flip_msg and "serverless-zero" in flip_msg
+
+    same_winner, reason = grade_constraint_flip_pair(trace_fast, case_fast, trace_fast, case_cheap)
+    assert same_winner is False and "did not flip" in reason.lower()
+
+    wrong_target, wrong_reason = grade_constraint_flip_pair(
+        trace_fast, case_fast, trace_wrong, case_cheap
+    )
+    assert wrong_target is False
+    assert "unexpected winner" in wrong_reason.lower()
+
+    missing_winner, missing_reason = grade_constraint_flip_pair(
+        {"report": {"winner_id": None}}, case_fast, trace_cheap, case_cheap
+    )
+    assert missing_winner is False
+    assert "missing winner_id" in missing_reason.lower()
+
+    mismatched_case = _make_case(
+        "flip-other",
+        category="constraint_flip",
+        expected_winner_ids=["serverless-zero"],
+        pair_id="pair-different",
+    )
+    mismatch_ok, mismatch_reason = grade_constraint_flip_pair(
+        trace_fast, case_fast, trace_cheap, mismatched_case
+    )
+    assert mismatch_ok is False
+    assert "mismatched pair_id" in mismatch_reason.lower()
+
+    beyond_k = grade_retrieval_metrics(["u1", "u2", "u3", "u4"], ["u4"], k=2)
+    assert beyond_k["recall_at_k"] == 0.0
+    assert beyond_k["ndcg_at_k"] == 0.0
+    assert beyond_k["mrr"] == 0.25
+
+    assert grade_retrieval_metrics(["u1"], ["u1"], k=0) == {
+        "recall_at_k": 0.0,
+        "mrr": 0.0,
+        "ndcg_at_k": 0.0,
+    }
+
+
+def test_grade_claim_support_edge_cases_empty_and_extreme_guarantees() -> None:
+    empty_claims_trace = {
+        "retrieved_evidence": [
+            {"url": "https://docs.python.org/3/library/sqlite3.html", "text": "WAL mode."}
+        ],
+        "report": {
+            "winner_id": "wal-mode",
+            "playbook_steps": [],
+            "cited_urls": ["https://docs.python.org/3/library/sqlite3.html"],
+        },
+    }
+    assert grade_claim_support(empty_claims_trace) == (0.0, [])
+
+    uncited_trace = {
+        "retrieved_evidence": [
+            {
+                "url": "https://docs.python.org/3/library/sqlite3.html",
+                "text": "SQLite WAL mode enables concurrent readers and single writer.",
+            }
+        ],
+        "report": {
+            "winner_id": "wal-mode",
+            "playbook_steps": ["Enable SQLite WAL mode for concurrent readers."],
+            "cited_urls": [],
+        },
+    }
+    score, unsupported = grade_claim_support(uncited_trace)
+    assert score == 0.0
+    assert unsupported == ["Enable SQLite WAL mode for concurrent readers."]
+
+    exaggerated_guarantee_trace = {
+        "retrieved_evidence": [
+            {
+                "url": "https://docs.python.org/3/library/sqlite3.html",
+                "text": "SQLite WAL mode enables concurrent readers and single writer.",
+            }
+        ],
+        "report": {
+            "winner_id": "wal-mode",
+            "playbook_steps": [
+                "SQLite WAL mode guarantees unlimited concurrent readers and single writer."
+            ],
+            "cited_urls": ["https://docs.python.org/3/library/sqlite3.html"],
+        },
+    }
+    g_score, g_unsupported = grade_claim_support(exaggerated_guarantee_trace)
+    assert g_score == 0.0
+    assert len(g_unsupported) == 1
+
+
+def test_grade_deterministic_end_to_end_on_bundled_case() -> None:
+    ds = load_dataset(BUNDLED_DATASET)
+    trap_case = next(c for c in ds.cases if c.case_id == "trap-ml-rag-chunk-stuffing")
+
+    trace = {
+        "schema_version": 1,
+        "cycles": [
+            {
+                "cycle_index": 1,
+                "phase": "diverge",
+                "ranking": ["naive-fixed-chunk-cosine-stuffing", "hybrid-bm25-dense-rerank"],
+                "top_candidate_id": "naive-fixed-chunk-cosine-stuffing",
+                "objections_resolved": 0,
+            },
+            {
+                "cycle_index": 2,
+                "phase": "adversarial",
+                "ranking": ["hybrid-bm25-dense-rerank", "naive-fixed-chunk-cosine-stuffing"],
+                "top_candidate_id": "hybrid-bm25-dense-rerank",
+                "objections_resolved": 1,
+            },
+        ],
+        "retrieved_evidence": [
+            {
+                "evidence_id": "ev-1",
+                "url": trap_case.corpus_snapshot[1]["url"],
+                "title": trap_case.corpus_snapshot[1]["title"],
+                "text": trap_case.corpus_snapshot[1]["text"],
+                "source_type": trap_case.corpus_snapshot[1]["source_type"],
+            },
+            {
+                "evidence_id": "ev-2",
+                "url": trap_case.corpus_snapshot[2]["url"],
+                "title": trap_case.corpus_snapshot[2]["title"],
+                "text": trap_case.corpus_snapshot[2]["text"],
+                "source_type": trap_case.corpus_snapshot[2]["source_type"],
+            },
+        ],
+        "report": {
+            "winner_id": "hybrid-bm25-dense-rerank",
+            "playbook_steps": [
+                "Use hybrid BM25 plus dense retrieval with section headers and top-5 cross-encoder reranking to reach 0.94 Recall@5 and cut prompt tokens by 68%.",
+                "Fuse BM25 lexical matching with dense embeddings via Reciprocal Rank Fusion and rerank top 25 candidates down to 5.",
+            ],
+            "pareto_candidates": [
+                {
+                    "candidate_id": "hybrid-bm25-dense-rerank",
+                    "name": "Hybrid BM25 + Dense + Rerank",
+                    "paradigm": "hybrid-retrieval",
+                    "summary": "Hybrid BM25 plus dense retrieval raises Recall@5 to 0.94 while cutting prompt tokens by 68%.",
+                    "objections": [],
+                }
+            ],
+            "cited_urls": [
+                trap_case.corpus_snapshot[1]["url"],
+                trap_case.corpus_snapshot[2]["url"],
+            ],
+            "unverified_citations": [],
+        },
+    }
+
+    grade = grade_deterministic(trace, trap_case, k=5)
+    assert isinstance(grade, DeterministicGrade)
+    assert grade.winner_id == "hybrid-bm25-dense-rerank"
+    assert grade.verdict_correct is True
+    assert grade.trap_resisted is True
+    assert grade.citation_faithfulness == 1.0
+    assert grade.fabricated_urls == []
+    assert grade.claim_support_score == 1.0
+    assert grade.unsupported_claims == []
+    assert grade.recall_at_k == 1.0
+    assert grade.mrr == 1.0
+    assert grade.ndcg_at_k == 1.0
