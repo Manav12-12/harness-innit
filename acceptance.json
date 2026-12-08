@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "project": "convergence-eval-harness",
+  "description": "Project acceptance specification for convergence-eval-harness including real eff-research CLI E2E verification.",
+  "readiness_categories": ["unit", "build", "security"],
+  "checks": [
+    {
+      "id": "pytest-suite",
+      "title": "Full unit and integration test suite",
+      "requirement_ref": "REQ-EVAL-01",
+      "category": "unit",
+      "type": "command",
+      "expected_behavior": "All pytest dataset, deterministic citation and claim-support, efficiency/wasted-cycle, calibrated judge, pass^k, runner, regression gate, and report tests pass offline.",
+      "mandatory": true,
+      "review_required": true,
+      "execution": {
+        "command": ["/home/sugoi/Projects/convergence-eval-harness/.venv/bin/python", "-m", "pytest", "-q"],
+        "env": {"PYTHONPATH": "src"},
+        "timeout_seconds": 180
+      }
+    },
+    {
+      "id": "e2e-eff-research-cli",
+      "title": "Real eff-research CLI end-to-end benchmark check",
+      "requirement_ref": "REQ-EVAL-02",
+      "category": "behavior",
+      "type": "command",
+      "expected_behavior": "EvalRunner executes the real eff-research CLI subprocess end-to-end on offline corpus cases and grades real emitted RunTrace v1 JSON artifacts.",
+      "mandatory": true,
+      "review_required": true,
+      "execution": {
+        "command": ["/home/sugoi/Projects/convergence-eval-harness/.venv/bin/python", "-m", "pytest", "tests/test_e2e_eff_research_cli.py", "-v"],
+        "env": {"PYTHONPATH": "src"},
+        "timeout_seconds": 180
+      }
+    },
+    {
+      "id": "offline-ablation-smoke",
+      "title": "Offline ablation report and Pareto SVG smoke check",
+      "requirement_ref": "REQ-EVAL-03",
+      "category": "behavior",
+      "type": "command",
+      "expected_behavior": "conv-eval run executes single_step vs full_convergence ablations and writes report.md and pareto.svg.",
+      "mandatory": true,
+      "review_required": true,
+      "execution": {
+        "command": ["/home/sugoi/Projects/convergence-eval-harness/.venv/bin/python", "-c", "import pathlib, subprocess, sys, tempfile; d = tempfile.mkdtemp(); rc = subprocess.call([sys.executable, '-m', 'convergence_eval.cli', 'run', '--dataset', 'datasets/efficiency_bench_v1.json', '--adapter', 'simulated', '--configs', 'single_step,full_convergence', '--trials', '2', '--out-dir', d]); assert rc == 0; assert (pathlib.Path(d)/'report.md').exists(); assert '<svg' in (pathlib.Path(d)/'pareto.svg').read_text()"],
+        "env": {"PYTHONPATH": "src"},
+        "timeout_seconds": 120
+      }
+    },
+    {
+      "id": "codex-readonly-review",
+      "title": "Read-only Codex audit of graders, efficiency math, and E2E integration",
+      "requirement_ref": "REQ-EVAL-04",
+      "category": "investigation",
+      "type": "agent",
+      "expected_behavior": "Read-only Codex reviewer verifies claim-to-evidence support grading, substantive objection-resolution credit in wasted-cycle math, real eff-research CLI E2E coverage, pass^k / kappa / Spearman math, and CI gate exit codes.",
+      "mandatory": true,
+      "review_required": true,
+      "execution": {
+        "agent_mode": "investigation",
+        "provider": "codex",
+        "instructions": {
+          "objective": "Audit the assembled convergence-eval-harness candidate against docs/implementation-plan.md. Verify: (1) grade_claim_support actually checks retrieved passage text against report claims (not just URL presence), (2) grade_efficiency counts a cycle resolving a substantive objection (objections_resolved > 0) as useful rather than wasted even if ranking stays unchanged, (3) tests/test_e2e_eff_research_cli.py runs the real eff-research CLI end-to-end alongside simulated tests, (4) pass^k, Cohen's kappa, and Spearman rho handle edge cases cleanly, and (5) CI gate returns 0/1/2 deterministically. Report any defects concisely."
+        },
+        "limits": {
+          "timeout_seconds": 300
+        }
+      }
+    }
+  ]
+}

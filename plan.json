@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "plan_id": "convergence-eval-harness-v1",
+  "goal": "Implement convergence-eval-harness per docs/implementation-plan.md: versioned efficiency benchmark dataset, claim-support and deterministic graders, meta-convergence efficiency grader crediting substantive objection resolution, calibrated judge, pass^k, real eff-research CLI E2E adapter, CI regression gate, and Pareto SVG reports.",
+  "delivery_target": {
+    "mode": "shared_codebase",
+    "target_ref": "refs/templars/delivered/convergence-eval-harness"
+  },
+  "workflow_path": "WORKFLOW.md",
+  "acceptance_path": "acceptance.json",
+  "tasks": [
+    {
+      "id": "task-1-dataset",
+      "title": "Core eval models and efficiency_bench_v1 dataset",
+      "objective": "Implement Task 1 of docs/implementation-plan.md: create pyproject.toml (src layout, httpx dependency, pytest pythonpath=['src'], CLI conv-eval), src/convergence_eval/__init__.py, src/convergence_eval/models.py, src/convergence_eval/dataset.py (load_dataset validating unique case_ids, valid categories, and paired constraint_flip cases with disjoint expected_winner_ids), datasets/efficiency_bench_v1.json (>=16 cases across core, constraint_flip, seo_trap, edge_case with offline corpus_snapshot records shaped as {url, title, text, source_type, published_date}), and tests/test_dataset.py. Run pytest to verify.",
+      "acceptance_criteria": [
+        "efficiency_bench_v1.json loads cleanly with >=16 cases across all 4 categories and >=3 valid constraint-flip pairs.",
+        "Every case carries deterministic offline corpus_snapshot records compatible with eff-research --corpus-json.",
+        "tests/test_dataset.py passes."
+      ],
+      "owned_paths": [
+        "pyproject.toml",
+        "src/convergence_eval/__init__.py",
+        "src/convergence_eval/models.py",
+        "src/convergence_eval/dataset.py",
+        "datasets/efficiency_bench_v1.json",
+        "tests/test_dataset.py"
+      ],
+      "expected_outputs": [
+        "pyproject.toml",
+        "src/convergence_eval/__init__.py",
+        "src/convergence_eval/models.py",
+        "src/convergence_eval/dataset.py",
+        "datasets/efficiency_bench_v1.json",
+        "tests/test_dataset.py"
+      ],
+      "provider": "agy",
+      "delegation": {
+        "max_children": 1,
+        "max_concurrent_children": 1,
+        "max_depth": 1,
+        "allowed_phases": ["verification", "review"],
+        "provider": "codex",
+        "read_only_only": true,
+        "on_parent_stop": "cancel"
+      }
+    },
+    {
+      "id": "task-2-det-graders",
+      "title": "Deterministic citation, claim-support, trap, flip, and retrieval graders",
+      "objective": "Implement Task 2 of docs/implementation-plan.md: create src/convergence_eval/graders_deterministic.py with grade_citations (strict canonical URL matching catching lookalikes), grade_claim_support (checking whether report playbook/summary claims and numeric assertions are actually supported by retrieved passage text for cited URLs), grade_trap_resistance, grade_retrieval_metrics (Recall@k, MRR, NDCG@k), grade_constraint_flip_pair, and grade_deterministic, plus tests/test_graders_deterministic.py. Run pytest to verify.",
+      "depends_on": ["task-1-dataset"],
+      "acceptance_criteria": [
+        "grade_citations catches fabricated and lookalike URLs.",
+        "grade_claim_support flags unsupported claims and numeric exaggerations even when the cited URL exists in retrieved_evidence.",
+        "grade_retrieval_metrics and grade_constraint_flip_pair pass exact assertions.",
+        "tests/test_graders_deterministic.py passes."
+      ],
+      "owned_paths": [
+        "src/convergence_eval/graders_deterministic.py",
+        "tests/test_graders_deterministic.py"
+      ],
+      "expected_outputs": [
+        "src/convergence_eval/graders_deterministic.py",
+        "tests/test_graders_deterministic.py"
+      ],
+      "provider": "agy",
+      "delegation": {
+        "max_children": 1,
+        "max_concurrent_children": 1,
+        "max_depth": 1,
+        "allowed_phases": ["verification", "review"],
+        "provider": "codex",
+        "read_only_only": true,
+        "on_parent_stop": "cancel"
+      }
+    },
+    {
+      "id": "task-3-eff-graders",
+      "title": "Meta-convergence efficiency grader and Pareto frontier",
+      "objective": "Implement Task 3 of docs/implementation-plan.md: create src/convergence_eval/graders_efficiency.py with grade_efficiency (cycles_total, stabilization_cycle, wasted_cycles counting any cycle with objections_resolved > 0 as useful rather than wasted even when ranking stays unchanged, premature_stop, total_tokens, search_calls, wall_clock_ms, quality_per_1k_tokens) and compute_pareto_frontier, plus tests/test_graders_efficiency.py. Run pytest to verify.",
+      "depends_on": ["task-1-dataset"],
+      "acceptance_criteria": [
+        "grade_efficiency distinguishes early stabilization with wasted cycles (A->A->A) from oscillation (A->B->A) and premature stopping.",
+        "A cycle with objections_resolved > 0 counts as useful (wasted_cycles == 0) even when the ranking stays the same.",
+        "compute_pareto_frontier selects non-dominated configs cleanly.",
+        "tests/test_graders_efficiency.py passes."
+      ],
+      "owned_paths": [
+        "src/convergence_eval/graders_efficiency.py",
+        "tests/test_graders_efficiency.py"
+      ],
+      "expected_outputs": [
+        "src/convergence_eval/graders_efficiency.py",
+        "tests/test_graders_efficiency.py"
+      ],
+      "provider": "agy",
+      "delegation": {
+        "max_children": 1,
+        "max_concurrent_children": 1,
+        "max_depth": 1,
+        "allowed_phases": ["verification", "review"],
+        "provider": "codex",
+        "read_only_only": true,
+        "on_parent_stop": "cancel"
+      }
+    },
+    {
+      "id": "task-4-judge-cal",
+      "title": "Calibrated rubric judge, Cohen's kappa, Spearman rho, and pass^k",
+      "objective": "Implement Task 4 of docs/implementation-plan.md: create src/convergence_eval/graders_judge.py with RubricJudge, OpenAICompatibleJudge, GeminiJudge, OllamaJudge, MockJudge, build_judge_from_env, cohens_kappa, spearman_rho, calibrate_judge, and compute_pass_metrics (pass_rate, pass_at_k, pass_pow_k, k), plus tests/test_graders_judge.py. Run pytest to verify.",
+      "depends_on": ["task-1-dataset"],
+      "acceptance_criteria": [
+        "compute_pass_metrics distinguishes pass@k and pass^k under partial trial failures and raises ValueError on empty outcomes.",
+        "cohens_kappa and spearman_rho handle constant/zero-variance ratings cleanly without division-by-zero or NaN.",
+        "tests/test_graders_judge.py passes offline."
+      ],
+      "owned_paths": [
+        "src/convergence_eval/graders_judge.py",
+        "tests/test_graders_judge.py"
+      ],
+      "expected_outputs": [
+        "src/convergence_eval/graders_judge.py",
+        "tests/test_graders_judge.py"
+      ],
+      "provider": "agy",
+      "delegation": {
+        "max_children": 1,
+        "max_concurrent_children": 1,
+        "max_depth": 1,
+        "allowed_phases": ["verification", "review"],
+        "provider": "codex",
+        "read_only_only": true,
+        "on_parent_stop": "cancel"
+      }
+    },
+    {
+      "id": "task-5-runner-gate",
+      "title": "Eval runner, real eff-research CLI adapter, E2E test, and CI gate",
+      "objective": "Implement Task 5 of docs/implementation-plan.md: create src/convergence_eval/runner.py (AgentAdapter, TraceReplayAdapter, EfficiencyAgentCLIAdapter executing real eff-research CLI with --corpus-json and EFF_AGENT_PROVIDER=mock by default when offline, SimulatedModeAdapter, EvalRunner), src/convergence_eval/regression.py (compare_suites handling partial case overlap cleanly, evaluate_gate returning exit codes 0/1/2), tests/test_runner_and_regression.py, and tests/test_e2e_eff_research_cli.py (running EvalRunner end-to-end against the real /home/sugoi/Projects/efficiency-research-agent/.venv/bin/eff-research CLI). Run pytest to verify.",
+      "depends_on": ["task-2-det-graders", "task-3-eff-graders", "task-4-judge-cal"],
+      "acceptance_criteria": [
+        "SimulatedModeAdapter ablation shows full_convergence outperforming single_step on quality, trap resistance, and constraint-flip rate.",
+        "evaluate_gate returns exit_code 0 on improvement and 1 on regression.",
+        "tests/test_e2e_eff_research_cli.py executes the real eff-research CLI subprocess end-to-end and grades real emitted RunTrace v1 artifacts.",
+        "All tests pass offline."
+      ],
+      "owned_paths": [
+        "src/convergence_eval/runner.py",
+        "src/convergence_eval/regression.py",
+        "tests/test_runner_and_regression.py",
+        "tests/test_e2e_eff_research_cli.py"
+      ],
+      "expected_outputs": [
+        "src/convergence_eval/runner.py",
+        "src/convergence_eval/regression.py",
+        "tests/test_runner_and_regression.py",
+        "tests/test_e2e_eff_research_cli.py"
+      ],
+      "provider": "agy",
+      "delegation": {
+        "max_children": 1,
+        "max_concurrent_children": 1,
+        "max_depth": 1,
+        "allowed_phases": ["verification", "review"],
+        "provider": "codex",
+        "read_only_only": true,
+        "on_parent_stop": "cancel"
+      }
+    },
+    {
+      "id": "task-6-cli-report",
+      "title": "Report generator, Pareto SVG renderer, CLI, and README",
+      "objective": "Implement Task 6 of docs/implementation-plan.md: create src/convergence_eval/report.py (render_suite_markdown with quality, claim-support, constraint-flip, pass^k, and meta-efficiency tables; render_pareto_svg generating self-contained SVG plotting avg_tokens vs avg_quality), src/convergence_eval/cli.py (conv-eval run, compare, calibrate, gate with deterministic exit codes 0/1/2), README.md, and tests/test_cli_and_report.py. Run full pytest suite.",
+      "depends_on": ["task-5-runner-gate"],
+      "acceptance_criteria": [
+        "conv-eval run emits report.md, pareto.svg, and suite JSON files cleanly.",
+        "conv-eval gate exits 0 on pass, 1 on regression fail, and 2 on invalid/missing inputs.",
+        "Full pytest suite including tests/test_e2e_eff_research_cli.py passes."
+      ],
+      "owned_paths": [
+        "src/convergence_eval/report.py",
+        "src/convergence_eval/cli.py",
+        "README.md",
+        "tests/test_cli_and_report.py"
+      ],
+      "expected_outputs": [
+        "src/convergence_eval/report.py",
+        "src/convergence_eval/cli.py",
+        "README.md",
+        "tests/test_cli_and_report.py"
+      ],
+      "provider": "agy",
+      "delegation": {
+        "max_children": 1,
+        "max_concurrent_children": 1,
+        "max_depth": 1,
+        "allowed_phases": ["verification", "review"],
+        "provider": "codex",
+        "read_only_only": true,
+        "on_parent_stop": "cancel"
+      }
+    }
+  ]
+}
