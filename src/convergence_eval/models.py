@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 import json
+import math
 from typing import Any
 
 VALID_CATEGORIES: frozenset[str] = frozenset(
@@ -372,6 +373,19 @@ class SuiteResult:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> SuiteResult:
+        def _strict_int(value: Any, name: str) -> int:
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"{name} must be an integer, got {value!r}")
+            return value
+
+        def _finite_float(value: Any, name: str) -> float:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"{name} must be a finite number, got {value!r}")
+            fval = float(value)
+            if not math.isfinite(fval):
+                raise ValueError(f"{name} must be finite, got {value!r}")
+            return fval
+
         raw_cases = data.get("cases") or []
         cases = [CaseSummary.from_dict(item) for item in raw_cases]
         raw_pairs = data.get("pair_results")
@@ -380,26 +394,30 @@ class SuiteResult:
             if isinstance(raw_pairs, Mapping)
             else {}
         )
+        trials_per_case = _strict_int(data["trials_per_case"], "trials_per_case")
+        if trials_per_case < 1:
+            raise ValueError("trials_per_case must be >= 1")
+        case_count = _strict_int(data.get("case_count", len(cases)), "case_count")
         return cls(
             config_name=str(data["config_name"]),
             dataset_version=str(data["dataset_version"]),
-            trials_per_case=int(data["trials_per_case"]),
+            trials_per_case=trials_per_case,
             cases=cases,
-            case_count=int(data.get("case_count", len(cases))),
-            avg_quality=float(data.get("avg_quality", 0.0)),
-            avg_citation_faithfulness=float(data.get("avg_citation_faithfulness", 0.0)),
-            avg_claim_support=float(data.get("avg_claim_support", 0.0)),
-            trap_resistance_rate=float(data.get("trap_resistance_rate", 0.0)),
-            constraint_flip_rate=float(data.get("constraint_flip_rate", 0.0)),
-            pass_rate=float(data.get("pass_rate", 0.0)),
-            pass_at_k=float(data.get("pass_at_k", 0.0)),
-            pass_pow_k=float(data.get("pass_pow_k", 0.0)),
-            avg_cycles=float(data.get("avg_cycles", 0.0)),
-            avg_stabilization_cycle=float(data.get("avg_stabilization_cycle", 0.0)),
-            avg_wasted_cycles=float(data.get("avg_wasted_cycles", 0.0)),
-            premature_stop_rate=float(data.get("premature_stop_rate", 0.0)),
-            avg_tokens=float(data.get("avg_tokens", 0.0)),
-            avg_quality_per_1k_tokens=float(data.get("avg_quality_per_1k_tokens", 0.0)),
+            case_count=case_count,
+            avg_quality=_finite_float(data.get("avg_quality", 0.0), "avg_quality"),
+            avg_citation_faithfulness=_finite_float(data.get("avg_citation_faithfulness", 0.0), "avg_citation_faithfulness"),
+            avg_claim_support=_finite_float(data.get("avg_claim_support", 0.0), "avg_claim_support"),
+            trap_resistance_rate=_finite_float(data.get("trap_resistance_rate", 0.0), "trap_resistance_rate"),
+            constraint_flip_rate=_finite_float(data.get("constraint_flip_rate", 0.0), "constraint_flip_rate"),
+            pass_rate=_finite_float(data.get("pass_rate", 0.0), "pass_rate"),
+            pass_at_k=_finite_float(data.get("pass_at_k", 0.0), "pass_at_k"),
+            pass_pow_k=_finite_float(data.get("pass_pow_k", 0.0), "pass_pow_k"),
+            avg_cycles=_finite_float(data.get("avg_cycles", 0.0), "avg_cycles"),
+            avg_stabilization_cycle=_finite_float(data.get("avg_stabilization_cycle", 0.0), "avg_stabilization_cycle"),
+            avg_wasted_cycles=_finite_float(data.get("avg_wasted_cycles", 0.0), "avg_wasted_cycles"),
+            premature_stop_rate=_finite_float(data.get("premature_stop_rate", 0.0), "premature_stop_rate"),
+            avg_tokens=_finite_float(data.get("avg_tokens", 0.0), "avg_tokens"),
+            avg_quality_per_1k_tokens=_finite_float(data.get("avg_quality_per_1k_tokens", 0.0), "avg_quality_per_1k_tokens"),
             pair_results=pair_results,
         )
 

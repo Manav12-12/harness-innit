@@ -513,3 +513,43 @@ def test_grade_deterministic_end_to_end_on_bundled_case() -> None:
     assert grade.recall_at_k == 1.0
     assert grade.mrr == 1.0
     assert grade.ndcg_at_k == 1.0
+
+
+def test_claim_support_rejects_title_only_matches_and_negated_contradictions():
+    title_only_trace = {
+        "retrieved_evidence": [
+            {
+                "url": "https://docs.example.test/wal",
+                "title": "Enable SQLite WAL mode for concurrent readers",
+                "text": "Unrelated changelog entry about CSS color tokens.",
+            }
+        ],
+        "report": {
+            "winner_id": "wal",
+            "playbook_steps": ["Enable SQLite WAL mode for concurrent readers."],
+            "cited_urls": ["https://docs.example.test/wal"],
+            "unverified_citations": [],
+        },
+        "cycles": [],
+    }
+    score_title_only, unsup_title = grade_claim_support(title_only_trace)
+    assert score_title_only == 0.0 and len(unsup_title) == 1
+
+    contradicted_trace = {
+        "retrieved_evidence": [
+            {
+                "url": "https://docs.example.test/wal",
+                "title": "SQLite WAL",
+                "text": "SQLite WAL mode does not enable concurrent multi-writer clustering.",
+            }
+        ],
+        "report": {
+            "winner_id": "wal",
+            "playbook_steps": ["SQLite WAL mode enables concurrent multi-writer clustering."],
+            "cited_urls": ["https://docs.example.test/wal"],
+            "unverified_citations": [],
+        },
+        "cycles": [],
+    }
+    score_contra, unsup_contra = grade_claim_support(contradicted_trace)
+    assert score_contra == 0.0 and len(unsup_contra) == 1

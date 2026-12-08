@@ -225,7 +225,7 @@ def _cmd_compare(args: argparse.Namespace) -> int:
         baseline = load_suite_result(args.baseline)
         candidate = load_suite_result(args.candidate)
         diff = compare_suites(baseline, candidate)
-    except (SuiteSchemaError, FileNotFoundError, ValueError, TypeError, OSError) as exc:
+    except (SuiteSchemaError, FileNotFoundError, ValueError, TypeError, OverflowError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INVALID_INPUT
 
@@ -271,7 +271,7 @@ def _cmd_gate(args: argparse.Namespace) -> int:
         baseline = load_suite_result(args.baseline)
         candidate = load_suite_result(args.candidate)
         diff = compare_suites(baseline, candidate)
-    except (SuiteSchemaError, FileNotFoundError, ValueError, TypeError, OSError) as exc:
+    except (SuiteSchemaError, FileNotFoundError, ValueError, TypeError, OverflowError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INVALID_INPUT
 

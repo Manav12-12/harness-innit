@@ -595,15 +595,9 @@ def grade_claim_support(trace_dict: Mapping[str, Any]) -> tuple[float, list[str]
         canon = canonicalize_url(raw_url)
         if canon is None or canon not in cited_canonical:
             continue
-        parts: list[str] = []
-        title = item.get("title")
-        if isinstance(title, str) and title.strip():
-            parts.append(title.strip())
         text = item.get("text")
         if isinstance(text, str) and text.strip():
-            parts.append(text.strip())
-        if parts:
-            cited_passages.append(" ".join(parts))
+            cited_passages.append(text.strip())
 
     if not cited_passages:
         return (0.0, list(claims))
@@ -612,6 +606,15 @@ def grade_claim_support(trace_dict: Mapping[str, Any]) -> tuple[float, list[str]
     corpus_lower = corpus_text.lower()
     corpus_tokens = _extract_lexical_tokens(corpus_text)
     corpus_quantities = _extract_quantities(corpus_text)
+    passage_sentences = [
+        seg.strip()
+        for passage in cited_passages
+        for seg in re.split(r"(?<=[.!?])\s+|\n+", passage)
+        if seg.strip()
+    ]
+    negation_re = re.compile(
+        r"\b(not|no|never|cannot|can't|won't|doesn't|don't|isn't|aren't|fails?\s+to|unsupported|disabled|without|avoid)\b"
+    )
 
     unsupported: list[str] = []
     supported_count = 0
@@ -644,6 +647,20 @@ def grade_claim_support(trace_dict: Mapping[str, Any]) -> tuple[float, list[str]
         if overlap_ratio < _CLAIM_SUPPORT_MIN_OVERLAP:
             unsupported.append(claim)
             continue
+
+        # 4. Polarity check: reject claims contradicted by the best-matching retrieved sentence.
+        claim_negated = bool(negation_re.search(claim_lower))
+        if passage_sentences:
+            best_sentence = max(
+                passage_sentences,
+                key=lambda s: len(claim_tokens.intersection(_extract_lexical_tokens(s))),
+            )
+            best_overlap = len(claim_tokens.intersection(_extract_lexical_tokens(best_sentence))) / len(claim_tokens)
+            if best_overlap >= _CLAIM_SUPPORT_MIN_OVERLAP:
+                sentence_negated = bool(negation_re.search(best_sentence.lower()))
+                if claim_negated != sentence_negated:
+                    unsupported.append(claim)
+                    continue
 
         supported_count += 1
 

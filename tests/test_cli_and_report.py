@@ -593,3 +593,22 @@ def test_cli_subprocess_exit_codes(tmp_path: Path) -> None:
         check=False,
     )
     assert invalid_proc.returncode == EXIT_INVALID_INPUT
+
+
+def test_gate_rejects_fractional_and_infinite_trials_per_case_with_exit_2(tmp_path):
+    bad_float = tmp_path / "bad_float.json"
+    bad_inf = tmp_path / "bad_inf.json"
+    valid = tmp_path / "valid.json"
+    base_obj = {
+        "config_name": "a",
+        "dataset_version": "v1",
+        "trials_per_case": 2,
+        "cases": [],
+        "case_count": 0,
+    }
+    valid.write_text(json.dumps(base_obj), encoding="utf-8")
+    bad_float.write_text(json.dumps({**base_obj, "trials_per_case": 1.5}), encoding="utf-8")
+    bad_inf.write_text('{"config_name":"a","dataset_version":"v1","trials_per_case":1e999,"cases":[]}', encoding="utf-8")
+
+    assert main(["gate", "--baseline", str(valid), "--candidate", str(bad_float)]) == 2
+    assert main(["gate", "--baseline", str(valid), "--candidate", str(bad_inf)]) == 2
