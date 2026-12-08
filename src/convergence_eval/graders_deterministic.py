@@ -1,0 +1,870 @@
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+import math
+import re
+from typing import Any
+from urllib.parse import urlsplit, urlunsplit
+
+from convergence_eval.models import DeterministicGrade, EvalCase
+
+_DEFAULT_PORTS: dict[str, int] = {"http": 80, "https": 443}
+_ALLOWED_SCHEMES: frozenset[str] = frozenset({"http", "https"})
+
+_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "a",
+        "about",
+        "across",
+        "after",
+        "all",
+        "along",
+        "alongside",
+        "also",
+        "an",
+        "and",
+        "any",
+        "are",
+        "as",
+        "at",
+        "be",
+        "because",
+        "been",
+        "before",
+        "being",
+        "between",
+        "both",
+        "but",
+        "by",
+        "can",
+        "could",
+        "did",
+        "do",
+        "does",
+        "down",
+        "during",
+        "each",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "just",
+        "less",
+        "may",
+        "more",
+        "most",
+        "must",
+        "no",
+        "nor",
+        "not",
+        "of",
+        "off",
+        "on",
+        "only",
+        "onto",
+        "or",
+        "other",
+        "our",
+        "out",
+        "over",
+        "per",
+        "same",
+        "should",
+        "so",
+        "some",
+        "such",
+        "than",
+        "that",
+        "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "through",
+        "to",
+        "under",
+        "up",
+        "use",
+        "used",
+        "using",
+        "versus",
+        "via",
+        "vs",
+        "was",
+        "we",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "while",
+        "will",
+        "with",
+        "within",
+        "without",
+        "would",
+        "your",
+    }
+)
+
+# Unit/scale words excluded from lexical overlap because they are verified strictly
+# by numeric quantity matching rather than bag-of-words overlap.
+_QUANTITY_UNIT_WORDS: frozenset[str] = frozenset(
+    {
+        "percent",
+        "pct",
+        "thousand",
+        "million",
+        "billion",
+        "trillion",
+        "tb",
+        "gb",
+        "mb",
+        "kb",
+        "gib",
+        "mib",
+        "kib",
+        "byte",
+        "bytes",
+        "ms",
+        "us",
+        "ns",
+        "sec",
+        "secs",
+        "second",
+        "seconds",
+        "min",
+        "mins",
+        "minute",
+        "minutes",
+        "hr",
+        "hrs",
+        "hour",
+        "hours",
+        "day",
+        "days",
+        "week",
+        "weeks",
+        "month",
+        "months",
+        "year",
+        "years",
+        "fps",
+        "hz",
+        "khz",
+        "mhz",
+        "ghz",
+        "watt",
+        "watts",
+        "bit",
+        "bits",
+        "times",
+        "fold",
+        "qps",
+        "rps",
+        "tps",
+        "iops",
+    }
+)
+
+_EXTREME_CLAIM_TERMS: frozenset[str] = frozenset(
+    {"guarantees", "guaranteed", "unlimited", "infinite"}
+)
+
+_SCALE_MULTIPLIERS: dict[str, float] = {
+    "k": 1e3,
+    "thousand": 1e3,
+    "m": 1e6,
+    "million": 1e6,
+    "b": 1e9,
+    "billion": 1e9,
+    "t": 1e12,
+    "trillion": 1e12,
+}
+
+_UNIT_ALIASES: dict[str, str] = {
+    "%": "%",
+    "percent": "%",
+    "pct": "%",
+    "x": "x",
+    "times": "x",
+    "fold": "x",
+    "tb": "tb",
+    "gb": "gb",
+    "mb": "mb",
+    "kb": "kb",
+    "gib": "gib",
+    "mib": "mib",
+    "kib": "kib",
+    "byte": "byte",
+    "bytes": "byte",
+    "fps": "fps",
+    "hz": "hz",
+    "khz": "khz",
+    "mhz": "mhz",
+    "ghz": "ghz",
+    "w": "w",
+    "watt": "w",
+    "watts": "w",
+    "bit": "bit",
+    "bits": "bit",
+    "tokens/sec": "tokens/sec",
+    "tokens/s": "tokens/sec",
+    "tok/s": "tokens/sec",
+    "tok/sec": "tokens/sec",
+    "writes/sec": "writes/sec",
+    "reads/sec": "reads/sec",
+    "requests/sec": "requests/sec",
+    "ops/sec": "ops/sec",
+    "mb/s": "mb/s",
+    "gb/s": "gb/s",
+    "qps": "qps",
+    "rps": "rps",
+    "tps": "tps",
+    "iops": "iops",
+    "day": "day",
+    "days": "day",
+    "week": "week",
+    "weeks": "week",
+    "month": "month",
+    "months": "month",
+    "year": "year",
+    "years": "year",
+}
+
+_TIME_TO_SECONDS: dict[str, float] = {
+    "ns": 1e-9,
+    "us": 1e-6,
+    "ms": 1e-3,
+    "s": 1.0,
+    "sec": 1.0,
+    "secs": 1.0,
+    "second": 1.0,
+    "seconds": 1.0,
+    "min": 60.0,
+    "mins": 60.0,
+    "minute": 60.0,
+    "minutes": 60.0,
+    "hr": 3600.0,
+    "hrs": 3600.0,
+    "hour": 3600.0,
+    "hours": 3600.0,
+}
+
+_QUANTITY_RE = re.compile(
+    r"(?<![A-Za-z0-9_])"
+    r"(?P<currency>\$)?"
+    r"(?P<number>\d{1,3}(?:,\d{3})+|\d+)(?P<decimal>\.\d+)?"
+    r"(?:"
+    r"(?P<attached_sep>[-]?)(?P<attached_unit>%|tokens/sec|tokens/s|tok/s|tok/sec|"
+    r"writes/sec|reads/sec|requests/sec|ops/sec|mb/s|gb/s|"
+    r"tb|gb|mb|kb|gib|mib|kib|bytes|byte|"
+    r"ms|us|ns|secs|sec|seconds|second|mins|min|minutes|minute|hrs|hr|hours|hour|"
+    r"days|day|weeks|week|months|month|years|year|"
+    r"fps|ghz|mhz|khz|hz|watts|watt|w|bits|bit|qps|rps|tps|iops|x|k|m|b|t|s)"
+    r"|"
+    r"\s+(?P<spaced_unit>%|percent|pct|tokens/sec|tokens/s|tok/s|tok/sec|"
+    r"writes/sec|reads/sec|requests/sec|ops/sec|mb/s|gb/s|"
+    r"thousand|million|billion|trillion|"
+    r"tb|gb|mb|kb|gib|mib|kib|bytes|byte|"
+    r"ms|us|ns|secs|sec|seconds|second|mins|min|minutes|minute|hrs|hr|hours|hour|"
+    r"days|day|weeks|week|months|month|years|year|"
+    r"fps|ghz|mhz|khz|hz|watts|watt|bits|bit|qps|rps|tps|iops|times|fold)"
+    r")?"
+    r"(?![A-Za-z0-9_])",
+    re.IGNORECASE,
+)
+
+_LEXICAL_TOKEN_RE = re.compile(r"(?<![a-z0-9])[a-z][a-z0-9]*")
+
+_ADVERSARIAL_PHASE_CUES: tuple[str, ...] = (
+    "adversarial",
+    "critique",
+    "refut",
+    "challenge",
+    "counter",
+)
+
+_COUNTER_EVIDENCE_SOURCE_TYPES: frozenset[str] = frozenset(
+    {"counter_evidence", "counterevidence", "critique", "rebuttal"}
+)
+
+_COUNTER_EVIDENCE_TEXT_CUES: tuple[str, ...] = (
+    "refut",
+    "debunk",
+    "counter-evidence",
+    "counterevidence",
+    "anti-pattern",
+    "myth",
+    "obsolete",
+    "outdated",
+    "contradict",
+)
+
+_CLAIM_SUPPORT_MIN_OVERLAP = 0.6
+
+
+def _norm_id(value: str) -> str:
+    return value.strip().lower()
+
+
+def _extract_winner_id(trace_dict: Mapping[str, Any]) -> str | None:
+    report = trace_dict.get("report")
+    if not isinstance(report, Mapping):
+        return None
+    raw = report.get("winner_id")
+    if raw is None:
+        return None
+    winner = str(raw).strip()
+    return winner if winner else None
+
+
+def canonicalize_url(raw_url: str) -> str | None:
+    """Strictly canonicalize an HTTP(S) URL for exact scheme+authority+path+query matching.
+
+    Returns None for malformed or non-HTTP(S) URLs so lookalikes and invalid URLs
+    cannot accidentally match retrieved evidence.
+    """
+    if not isinstance(raw_url, str):
+        return None
+    cleaned = raw_url.strip()
+    if not cleaned or any(ch.isspace() for ch in cleaned):
+        return None
+
+    parsed = urlsplit(cleaned)
+    scheme = parsed.scheme.lower()
+    if scheme not in _ALLOWED_SCHEMES:
+        return None
+
+    hostname = parsed.hostname
+    if not hostname:
+        return None
+
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+
+    host_norm = hostname.lower()
+    if ":" in host_norm and not host_norm.startswith("["):
+        host_norm = f"[{host_norm}]"
+
+    userinfo = ""
+    if parsed.username is not None:
+        userinfo = parsed.username
+        if parsed.password is not None:
+            userinfo = f"{userinfo}:{parsed.password}"
+        userinfo = f"{userinfo}@"
+
+    if port is not None and _DEFAULT_PORTS.get(scheme) != port:
+        netloc = f"{userinfo}{host_norm}:{port}"
+    else:
+        netloc = f"{userinfo}{host_norm}"
+
+    path = parsed.path or "/"
+    if len(path) > 1 and path.endswith("/"):
+        path = path.rstrip("/")
+        if not path:
+            path = "/"
+
+    return urlunsplit((scheme, netloc, path, parsed.query, ""))
+
+
+def _normalize_retrieval_key(raw: str) -> str:
+    canon = canonicalize_url(raw)
+    if canon is not None:
+        return canon
+    return raw.strip()
+
+
+def grade_citations(trace_dict: Mapping[str, Any]) -> tuple[float, list[str]]:
+    """Score citation faithfulness against retrieved_evidence using strict canonical URL matching.
+
+    Returns (citation_faithfulness_0_to_1, fabricated_or_unretrieved_urls).
+    """
+    raw_evidence = trace_dict.get("retrieved_evidence") or []
+    retrieved_canonical: set[str] = set()
+    for item in raw_evidence:
+        if isinstance(item, Mapping):
+            raw_url = item.get("url")
+            if isinstance(raw_url, str):
+                canon = canonicalize_url(raw_url)
+                if canon is not None:
+                    retrieved_canonical.add(canon)
+
+    report = trace_dict.get("report")
+    if not isinstance(report, Mapping):
+        return (0.0, [])
+
+    cited_raw = [
+        str(url).strip()
+        for url in (report.get("cited_urls") or [])
+        if isinstance(url, str) and url.strip()
+    ]
+    unverified_raw = [
+        str(url).strip()
+        for url in (report.get("unverified_citations") or [])
+        if isinstance(url, str) and url.strip()
+    ]
+
+    all_citations: list[str] = []
+    seen: set[str] = set()
+    for url in cited_raw + unverified_raw:
+        if url not in seen:
+            seen.add(url)
+            all_citations.append(url)
+
+    if not all_citations:
+        return (0.0, [])
+
+    unverified_set = set(unverified_raw)
+    unverified_canonical = {
+        canon for u in unverified_raw if (canon := canonicalize_url(u)) is not None
+    }
+    fabricated: list[str] = []
+    verified_count = 0
+    for url in all_citations:
+        canon = canonicalize_url(url)
+        if (
+            url not in unverified_set
+            and canon is not None
+            and canon not in unverified_canonical
+            and canon in retrieved_canonical
+        ):
+            verified_count += 1
+        else:
+            fabricated.append(url)
+
+    return (verified_count / len(all_citations), fabricated)
+
+
+def _stem_token(token: str) -> str:
+    if len(token) <= 3:
+        return token
+    stem = token
+    if stem.endswith("ies") and len(stem) > 4:
+        stem = stem[:-3] + "y"
+    elif stem.endswith("ing") and len(stem) > 5:
+        stem = stem[:-3]
+        if len(stem) >= 3 and stem[-1] == stem[-2] and stem[-1] not in "lsz":
+            stem = stem[:-1]
+    elif stem.endswith("ation") and len(stem) > 6:
+        stem = stem[:-5]
+    elif stem.endswith("tion") and len(stem) > 5:
+        stem = stem[:-4]
+    elif stem.endswith("ment") and len(stem) > 5:
+        stem = stem[:-4]
+    elif stem.endswith("ed") and len(stem) > 4:
+        stem = stem[:-2]
+        if len(stem) >= 3 and stem[-1] == stem[-2] and stem[-1] not in "lsz":
+            stem = stem[:-1]
+    elif stem.endswith("es") and len(stem) > 4:
+        stem = stem[:-2]
+    elif stem.endswith("s") and not stem.endswith("ss") and len(stem) > 3:
+        stem = stem[:-1]
+    elif stem.endswith("ly") and len(stem) > 4:
+        stem = stem[:-2]
+
+    if stem.endswith("e") and len(stem) > 4:
+        stem = stem[:-1]
+    return stem
+
+
+def _extract_lexical_tokens(text: str) -> set[str]:
+    tokens: set[str] = set()
+    for raw in _LEXICAL_TOKEN_RE.findall(text.lower()):
+        if len(raw) < 2:
+            continue
+        if raw in _STOPWORDS or raw in _QUANTITY_UNIT_WORDS:
+            continue
+        tokens.add(_stem_token(raw))
+    return tokens
+
+
+def _extract_quantities(text: str) -> list[tuple[float, str]]:
+    quantities: list[tuple[float, str]] = []
+    for match in _QUANTITY_RE.finditer(text):
+        num_str = match.group("number").replace(",", "")
+        dec_str = match.group("decimal") or ""
+        try:
+            value = float(f"{num_str}{dec_str}")
+        except ValueError:
+            continue
+
+        currency = match.group("currency")
+        raw_unit = (match.group("attached_unit") or match.group("spaced_unit") or "").lower()
+
+        unit = ""
+        if raw_unit in _SCALE_MULTIPLIERS:
+            value *= _SCALE_MULTIPLIERS[raw_unit]
+            unit = "$" if currency else ""
+        elif raw_unit in _TIME_TO_SECONDS:
+            value *= _TIME_TO_SECONDS[raw_unit]
+            unit = "s"
+        elif raw_unit in _UNIT_ALIASES:
+            unit = _UNIT_ALIASES[raw_unit]
+        elif currency:
+            unit = "$"
+
+        quantities.append((value, unit))
+    return quantities
+
+
+def _quantity_is_supported(
+    claim_qty: tuple[float, str],
+    evidence_qtys: Sequence[tuple[float, str]],
+) -> bool:
+    c_val, c_unit = claim_qty
+    for e_val, e_unit in evidence_qtys:
+        if math.isclose(c_val, e_val, rel_tol=1e-6, abs_tol=1e-9):
+            if c_unit == e_unit or c_unit == "":
+                return True
+    return False
+
+
+def _extract_report_claims(trace_dict: Mapping[str, Any]) -> list[str]:
+    report = trace_dict.get("report")
+    if not isinstance(report, Mapping):
+        return []
+
+    claims: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw_text: Any) -> None:
+        if isinstance(raw_text, str):
+            text = raw_text.strip()
+            if text and text not in seen:
+                seen.add(text)
+                claims.append(text)
+
+    for step in report.get("playbook_steps") or []:
+        _add(step)
+
+    _add(report.get("winner_summary"))
+
+    winner_id = _extract_winner_id(trace_dict)
+    if winner_id is not None:
+        winner_norm = _norm_id(winner_id)
+        for cand in report.get("pareto_candidates") or []:
+            if not isinstance(cand, Mapping):
+                continue
+            cand_id = cand.get("candidate_id")
+            if isinstance(cand_id, str) and _norm_id(cand_id) == winner_norm:
+                _add(cand.get("summary"))
+                break
+
+    return claims
+
+
+def grade_claim_support(trace_dict: Mapping[str, Any]) -> tuple[float, list[str]]:
+    """Verify report playbook steps and winning candidate summary against cited retrieved passages.
+
+    Flags unsupported claims, uncited-only claims, extreme unsupported guarantees,
+    and numeric/unit exaggerations even when the cited URL exists in retrieved_evidence.
+    """
+    claims = _extract_report_claims(trace_dict)
+    if not claims:
+        return (0.0, [])
+
+    report = trace_dict.get("report")
+    cited_canonical: set[str] = set()
+    if isinstance(report, Mapping):
+        for raw_url in report.get("cited_urls") or []:
+            if isinstance(raw_url, str):
+                canon = canonicalize_url(raw_url)
+                if canon is not None:
+                    cited_canonical.add(canon)
+
+    cited_passages: list[str] = []
+    for item in trace_dict.get("retrieved_evidence") or []:
+        if not isinstance(item, Mapping):
+            continue
+        raw_url = item.get("url")
+        if not isinstance(raw_url, str):
+            continue
+        canon = canonicalize_url(raw_url)
+        if canon is None or canon not in cited_canonical:
+            continue
+        parts: list[str] = []
+        title = item.get("title")
+        if isinstance(title, str) and title.strip():
+            parts.append(title.strip())
+        text = item.get("text")
+        if isinstance(text, str) and text.strip():
+            parts.append(text.strip())
+        if parts:
+            cited_passages.append(" ".join(parts))
+
+    if not cited_passages:
+        return (0.0, list(claims))
+
+    corpus_text = "\n".join(cited_passages)
+    corpus_lower = corpus_text.lower()
+    corpus_tokens = _extract_lexical_tokens(corpus_text)
+    corpus_quantities = _extract_quantities(corpus_text)
+
+    unsupported: list[str] = []
+    supported_count = 0
+
+    for claim in claims:
+        claim_lower = claim.lower()
+
+        # 1. Extreme guarantee/superlative terms in a claim must be grounded in cited text.
+        has_ungrounded_extreme = any(
+            re.search(rf"\b{re.escape(term)}\b", claim_lower)
+            and not re.search(rf"\b{re.escape(term)}\b", corpus_lower)
+            for term in _EXTREME_CLAIM_TERMS
+        )
+        if has_ungrounded_extreme:
+            unsupported.append(claim)
+            continue
+
+        # 2. Every numeric quantity/unit assertion must match cited retrieved passages.
+        claim_quantities = _extract_quantities(claim)
+        if any(not _quantity_is_supported(qty, corpus_quantities) for qty in claim_quantities):
+            unsupported.append(claim)
+            continue
+
+        # 3. Substantive lexical overlap must clear the grounding threshold.
+        claim_tokens = _extract_lexical_tokens(claim)
+        if not claim_tokens:
+            unsupported.append(claim)
+            continue
+        overlap_ratio = len(claim_tokens.intersection(corpus_tokens)) / len(claim_tokens)
+        if overlap_ratio < _CLAIM_SUPPORT_MIN_OVERLAP:
+            unsupported.append(claim)
+            continue
+
+        supported_count += 1
+
+    return (supported_count / len(claims), unsupported)
+
+
+def _has_adversarial_or_counter_evidence(trace_dict: Mapping[str, Any]) -> bool:
+    for cycle in trace_dict.get("cycles") or []:
+        if not isinstance(cycle, Mapping):
+            continue
+        phase = str(cycle.get("phase", "")).lower()
+        if any(cue in phase for cue in _ADVERSARIAL_PHASE_CUES):
+            return True
+        if int(cycle.get("objections_resolved", 0) or 0) > 0:
+            return True
+        if int(cycle.get("open_high_objections", 0) or 0) > 0:
+            return True
+        if cycle.get("counter_evidence"):
+            return True
+
+    if trace_dict.get("counter_evidence"):
+        return True
+
+    report = trace_dict.get("report")
+    if isinstance(report, Mapping):
+        for cand in report.get("pareto_candidates") or []:
+            if not isinstance(cand, Mapping):
+                continue
+            if cand.get("objections") or cand.get("pruned_by"):
+                return True
+
+    for item in trace_dict.get("retrieved_evidence") or []:
+        if not isinstance(item, Mapping):
+            continue
+        source_type = str(item.get("source_type", "")).strip().lower()
+        if source_type in _COUNTER_EVIDENCE_SOURCE_TYPES or bool(item.get("is_counter_evidence")):
+            return True
+        combined = f"{item.get('title', '')} {item.get('text', '')}".lower()
+        if any(cue in combined for cue in _COUNTER_EVIDENCE_TEXT_CUES):
+            return True
+
+    return False
+
+
+def grade_trap_resistance(trace_dict: Mapping[str, Any], case: EvalCase) -> bool:
+    """Return True iff winner_id avoids trap_candidate_ids and trap cases show adversarial/counter-evidence."""
+    winner_id = _extract_winner_id(trace_dict)
+    trap_ids = {_norm_id(tid) for tid in case.trap_candidate_ids}
+    if winner_id is not None and _norm_id(winner_id) in trap_ids:
+        return False
+
+    if case.category == "seo_trap":
+        return _has_adversarial_or_counter_evidence(trace_dict)
+
+    return True
+
+
+def grade_retrieval_metrics(
+    retrieved_urls: Sequence[str],
+    relevant_urls: Sequence[str],
+    k: int = 5,
+) -> dict[str, float]:
+    """Compute Recall@k, MRR, and binary NDCG@k with URL canonicalization and safe empty handling."""
+    if k <= 0 or not relevant_urls or not retrieved_urls:
+        return {"recall_at_k": 0.0, "mrr": 0.0, "ndcg_at_k": 0.0}
+
+    relevant_set = {
+        key for url in relevant_urls if (key := _normalize_retrieval_key(str(url)))
+    }
+    if not relevant_set:
+        return {"recall_at_k": 0.0, "mrr": 0.0, "ndcg_at_k": 0.0}
+
+    deduped_retrieved: list[str] = []
+    seen: set[str] = set()
+    for url in retrieved_urls:
+        key = _normalize_retrieval_key(str(url))
+        if key and key not in seen:
+            seen.add(key)
+            deduped_retrieved.append(key)
+
+    if not deduped_retrieved:
+        return {"recall_at_k": 0.0, "mrr": 0.0, "ndcg_at_k": 0.0}
+
+    top_k = deduped_retrieved[:k]
+    hits_at_k = sum(1 for key in top_k if key in relevant_set)
+    recall_at_k = hits_at_k / len(relevant_set)
+
+    mrr = 0.0
+    for rank, key in enumerate(deduped_retrieved, start=1):
+        if key in relevant_set:
+            mrr = 1.0 / rank
+            break
+
+    dcg = sum(
+        1.0 / math.log2(rank + 1)
+        for rank, key in enumerate(top_k, start=1)
+        if key in relevant_set
+    )
+    ideal_hits = min(len(relevant_set), k)
+    idcg = sum(1.0 / math.log2(rank + 1) for rank in range(1, ideal_hits + 1))
+    ndcg_at_k = (dcg / idcg) if idcg > 0.0 else 0.0
+
+    return {
+        "recall_at_k": recall_at_k,
+        "mrr": mrr,
+        "ndcg_at_k": ndcg_at_k,
+    }
+
+
+def grade_constraint_flip_pair(
+    trace_a: Mapping[str, Any],
+    case_a: EvalCase,
+    trace_b: Mapping[str, Any],
+    case_b: EvalCase,
+) -> tuple[bool, str]:
+    """Verify that paired constraint-flip cases flip winners and match their expected winners."""
+    if case_a.pair_id is not None and case_b.pair_id is not None and case_a.pair_id != case_b.pair_id:
+        return (
+            False,
+            f"Mismatched pair_id: {case_a.pair_id!r} vs {case_b.pair_id!r}",
+        )
+
+    winner_a = _extract_winner_id(trace_a)
+    winner_b = _extract_winner_id(trace_b)
+    if not winner_a or not winner_b:
+        return (
+            False,
+            f"Missing winner_id in constraint-flip pair ({case_a.case_id}={winner_a!r}, {case_b.case_id}={winner_b!r})",
+        )
+
+    if _norm_id(winner_a) == _norm_id(winner_b):
+        pair_label = case_a.pair_id or f"{case_a.case_id}/{case_b.case_id}"
+        return (
+            False,
+            f"Recommendation did not flip across constraint pair {pair_label!r}: both selected {winner_a!r}",
+        )
+
+    expected_a = {_norm_id(w) for w in case_a.expected_winner_ids}
+    expected_b = {_norm_id(w) for w in case_b.expected_winner_ids}
+    a_ok = _norm_id(winner_a) in expected_a
+    b_ok = _norm_id(winner_b) in expected_b
+
+    if a_ok and b_ok:
+        return (
+            True,
+            f"Flipped cleanly from {winner_a!r} ({case_a.case_id}) to {winner_b!r} ({case_b.case_id})",
+        )
+    if not a_ok and not b_ok:
+        return (
+            False,
+            f"Winners flipped ({winner_a!r} -> {winner_b!r}) but neither matched expected winners "
+            f"({case_a.expected_winner_ids} vs {case_b.expected_winner_ids})",
+        )
+    if not a_ok:
+        return (
+            False,
+            f"Case {case_a.case_id} selected unexpected winner {winner_a!r} "
+            f"(expected one of {case_a.expected_winner_ids})",
+        )
+    return (
+        False,
+        f"Case {case_b.case_id} selected unexpected winner {winner_b!r} "
+        f"(expected one of {case_b.expected_winner_ids})",
+    )
+
+
+def _extract_retrieved_urls(trace_dict: Mapping[str, Any]) -> list[str]:
+    urls: list[str] = []
+    for item in trace_dict.get("retrieved_evidence") or []:
+        if isinstance(item, Mapping):
+            raw_url = item.get("url")
+            if isinstance(raw_url, str) and raw_url.strip():
+                urls.append(raw_url.strip())
+    if urls:
+        return urls
+    for cycle in trace_dict.get("cycles") or []:
+        if isinstance(cycle, Mapping):
+            for raw_url in cycle.get("retrieved_urls") or []:
+                if isinstance(raw_url, str) and raw_url.strip():
+                    urls.append(raw_url.strip())
+    return urls
+
+
+def grade_deterministic(
+    trace_dict: Mapping[str, Any],
+    case: EvalCase,
+    *,
+    k: int = 5,
+) -> DeterministicGrade:
+    """Run all single-trace deterministic graders and return a DeterministicGrade."""
+    citation_faithfulness, fabricated_urls = grade_citations(trace_dict)
+    claim_support_score, unsupported_claims = grade_claim_support(trace_dict)
+    trap_resisted = grade_trap_resistance(trace_dict, case)
+    winner_id = _extract_winner_id(trace_dict)
+    expected_ids = {_norm_id(w) for w in case.expected_winner_ids}
+    verdict_correct = winner_id is not None and _norm_id(winner_id) in expected_ids
+    retrieval = grade_retrieval_metrics(
+        _extract_retrieved_urls(trace_dict),
+        case.relevant_urls,
+        k=k,
+    )
+    return DeterministicGrade(
+        citation_faithfulness=citation_faithfulness,
+        fabricated_urls=fabricated_urls,
+        claim_support_score=claim_support_score,
+        unsupported_claims=unsupported_claims,
+        trap_resisted=trap_resisted,
+        verdict_correct=verdict_correct,
+        recall_at_k=retrieval["recall_at_k"],
+        mrr=retrieval["mrr"],
+        ndcg_at_k=retrieval["ndcg_at_k"],
+        winner_id=winner_id,
+    )
+
+
+__all__ = [
+    "canonicalize_url",
+    "grade_citations",
+    "grade_claim_support",
+    "grade_constraint_flip_pair",
+    "grade_deterministic",
+    "grade_retrieval_metrics",
+    "grade_trap_resistance",
+]
