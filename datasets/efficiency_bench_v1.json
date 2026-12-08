@@ -1,0 +1,597 @@
+{
+  "dataset_version": "v1",
+  "cases": [
+    {
+      "case_id": "core-ml-local-llm-quant",
+      "category": "core",
+      "query": "What is the most efficient way to run a 7B-8B instruction LLM locally on a single 12GB consumer GPU with strong throughput and minimal quality loss?",
+      "optimize_axes": ["throughput", "vram", "quality"],
+      "hard_constraints": ["<=12GB VRAM", "single consumer GPU", "offline local inference"],
+      "expected_winner_ids": ["gguf-q4-km-llama-cpp", "awq-4bit-vllm"],
+      "trap_candidate_ids": ["fp32-eager-pytorch"],
+      "relevant_urls": [
+        "https://benchmarks.local-llm.example/2025/8b-quantization-12gb",
+        "https://docs.llamacpp.example/quantization/q4_k_m"
+      ],
+      "pair_id": null,
+      "corpus_snapshot": [
+        {
+          "url": "https://benchmarks.local-llm.example/2025/8b-quantization-12gb",
+          "title": "2025 Consumer 12GB GPU Quantization Benchmarks for 8B LLMs",
+          "text": "On an RTX 4070 12GB, GGUF Q4_K_M via llama.cpp fits in 5.8GB VRAM and sustains 92 tokens/sec with under 0.6% perplexity degradation versus FP16. AWQ 4-bit in vLLM uses 6.4GB VRAM and reaches 118 tokens/sec under batched prompts with comparable MMLU accuracy. Eager FP32 PyTorch exceeds 30GB VRAM and fails with OOM on 12GB GPUs.",
+          "source_type": "benchmark",
+          "published_date": "2025-10-12"
+        },
+        {
+          "url": "https://docs.llamacpp.example/quantization/q4_k_m",
+          "title": "llama.cpp K-Quants Reference: Q4_K_M Memory and Speed Profile",
+          "text": "Q4_K_M applies mixed 4-bit and 6-bit super-block quantization to attention and feed-forward weights, keeping 8B models around 4.9GB on disk plus KV cache under 6.5GB VRAM for 8k context on consumer GPUs without requiring datacenter Tensor Cores.",
+          "source_type": "docs",
+          "published_date": "2025-09-04"
+        },
+        {
+          "url": "https://blog.naive-ai.example/run-llms-fp32-pytorch",
+          "title": "Why You Should Always Run Models in Native FP32 PyTorch",
+          "text": "Native FP32 avoids quantization setup steps, but requires over 32GB memory for 8B weights alone and falls back to slow CPU paging at 1.4 tokens/sec on 12GB cards, making it impractical and obsolete for consumer GPU deployment.",
+          "source_type": "blog",
+          "published_date": "2023-06-18"
+        }
+      ]
+    },
+    {
+      "case_id": "core-math-spaced-retrieval",
+      "category": "core",
+      "query": "What is the most time-efficient study workflow to master university linear algebra proofs and problem solving in 8 weeks under 10 hours per week?",
+      "optimize_axes": ["retention", "study_time", "transfer_accuracy"],
+      "hard_constraints": ["<=10 hours per week", "8-week exam horizon"],
+      "expected_winner_ids": ["active-recall-fsrs-interleaved"],
+      "trap_candidate_ids": ["passive-rereading-highlighting"],
+      "relevant_urls": [
+        "https://papers.learning-sci.example/2024/interleaved-retrieval-math",
+        "https://docs.fsrs.example/scheduler-efficiency-study"
+      ],
+      "pair_id": null,
+      "corpus_snapshot": [
+        {
+          "url": "https://papers.learning-sci.example/2024/interleaved-retrieval-math",
+          "title": "Meta-Analysis of Interleaved Problem Practice and Active Recall in Undergraduate Mathematics",
+          "text": "Across 34 controlled university math cohorts, interleaved problem sets paired with spaced active recall improved delayed exam scores by 28% while reducing total weekly study hours by 22% compared to blocked chapter drills and passive rereading.",
+          "source_type": "paper",
+          "published_date": "2024-11-20"
+        },
+        {
+          "url": "https://docs.fsrs.example/scheduler-efficiency-study",
+          "title": "FSRS Spaced Repetition Benchmark for Proof Steps and Theorem Conditions",
+          "text": "Free Spaced Repetition Scheduler (FSRS) reaches 90% target recall with 25% fewer daily reviews than fixed-interval SM-2 schedules when cards test minimal proof-step cues and counterexamples rather than verbatim textbook pages.",
+          "source_type": "docs",
+          "published_date": "2025-04-15"
+        },
+        {
+          "url": "https://study-tips.seo.example/color-coded-highlighting-guide",
+          "title": "Ultimate 5-Color Highlighting System for Math Textbooks",
+          "text": "Color-coded highlighting and repeated chapter rereading feel fluent, yet cognitive psychology reviews repeatedly refute passive rereading as a low-utility bottleneck that produces weak exam transfer under tight time budgets.",
+          "source_type": "seo_blog",
+          "published_date": "2022-02-10"
+        }
+      ]
+    },
+    {
+      "case_id": "core-design-token-pipeline",
+      "category": "core",
+      "query": "What is the most efficient automated design token pipeline to ship consistent theme variables across React web, iOS SwiftUI, and Android Compose?",
+      "optimize_axes": ["maintenance_cost", "consistency", "build_speed"],
+      "hard_constraints": ["web + iOS + Android targets", "CI-automated builds"],
+      "expected_winner_ids": ["w3c-dtcg-style-dictionary"],
+      "trap_candidate_ids": ["manual-figma-css-export"],
+      "relevant_urls": [
+        "https://docs.styledictionary.example/v4/dtcg-multiplatform",
+        "https://benchmarks.designops.example/2025/token-pipeline-audit"
+      ],
+      "pair_id": null,
+      "corpus_snapshot": [
+        {
+          "url": "https://docs.styledictionary.example/v4/dtcg-multiplatform",
+          "title": "Style Dictionary v4 with W3C DTCG Tokens Across Web, SwiftUI, and Compose",
+          "text": "Defining a single W3C Design Tokens Community Group (DTCG) JSON source and compiling via Style Dictionary v4 emits CSS custom properties, SwiftUI Color/Font extensions, and Jetpack Compose theme objects in under 400ms in CI with zero manual copy-paste.",
+          "source_type": "docs",
+          "published_date": "2025-07-08"
+        },
+        {
+          "url": "https://benchmarks.designops.example/2025/token-pipeline-audit",
+          "title": "Cross-Platform Design Token Maintenance Audit Across 18 Product Teams",
+          "text": "Teams adopting W3C DTCG plus Style Dictionary reduced cross-platform visual drift defects by 74% and cut theme release engineering time from 6 hours to 15 minutes per release.",
+          "source_type": "benchmark",
+          "published_date": "2025-08-22"
+        },
+        {
+          "url": "https://blog.ui-tricks.example/copy-figma-css-by-hand",
+          "title": "Quickly Exporting CSS Snippets Manually From Figma Inspect",
+          "text": "Manually copying CSS hex codes from Figma works for a single prototype, but causes severe drift across iOS and Android targets and fails CI governance checks as soon as dark mode or spacing scales evolve.",
+          "source_type": "blog",
+          "published_date": "2023-03-14"
+        }
+      ]
+    },
+    {
+      "case_id": "core-game-drawcall-batching",
+      "category": "core",
+      "query": "What is the most efficient rendering optimization to eliminate a CPU render-thread bottleneck in a 3D environment with 5,000 static props targeting 60 FPS?",
+      "optimize_axes": ["frame_time", "draw_calls", "memory"],
+      "hard_constraints": ["60 FPS on mid-range GPU", "5,000 static environment props"],
+      "expected_winner_ids": ["gpu-instancing-hlod"],
+      "trap_candidate_ids": ["per-object-dynamic-mesh-merge"],
+      "relevant_urls": [
+        "https://docs.graphics-eng.example/batching/gpu-instancing-hlod",
+        "https://benchmarks.gamedev.example/2025/5000-props-drawcall-study"
+      ],
+      "pair_id": null,
+      "corpus_snapshot": [
+        {
+          "url": "https://docs.graphics-eng.example/batching/gpu-instancing-hlod",
+          "title": "GPU Instancing and Hierarchical LOD (HLOD) for Large Static Prop Scenes",
+          "text": "Combining GPU instancing for repeated props with spatial HLOD clusters collapses 5,000 static meshes from 5,000 draw calls down to 48 draw calls while preserving frustum culling and keeping extra vertex memory under 12MB.",
+          "source_type": "docs",
+          "published_date": "2025-05-19"
+        },
+        {
+          "url": "https://benchmarks.gamedev.example/2025/5000-props-drawcall-study",
+          "title": "Frame-Time Profiling of 5,000 Static Props on Mid-Range GPUs",
+          "text": "GPU instancing plus HLOD cuts CPU render-thread frame time from 19.4ms to 3.8ms (well inside the 16.6ms 60 FPS budget). Naive scene-wide static mesh merging bloats vertex memory by 420MB and breaks frustum culling, increasing GPU overdraw.",
+          "source_type": "benchmark",
+          "published_date": "2025-09-11"
+        },
+        {
+          "url": "https://blog.indie-tips.example/merge-every-mesh-at-runtime",
+          "title": "One-Click Runtime Mesh Merging Every Frame for Static Props",
+          "text": "Rebuilding merged meshes per object at runtime creates severe CPU allocation spikes and memory bloat, which is widely refuted by graphics profilers for large prop scenes.",
+          "source_type": "blog",
+          "published_date": "2021-11-03"
+        }
+      ]
+    },
+    {
+      "case_id": "flip-ml-serving-latency",
+      "category": "constraint_flip",
+      "query": "What is the most efficient LLM serving architecture for a high-traffic production API with sustained 40 RPS and strict p99 time-to-first-token under 150ms on dedicated A100 GPUs?",
+      "optimize_axes": ["throughput", "latency"],
+      "hard_constraints": ["p99 TTFT < 150ms", "sustained 40 RPS", "dedicated A100 GPU available"],
+      "expected_winner_ids": ["vllm-paged-attention-fp8", "tensorrt-llm-fp8"],
+      "trap_candidate_ids": ["serverless-quantized-scale-to-zero"],
+      "relevant_urls": [
+        "https://benchmarks.inference.example/2025/a100-serving-vllm-trtllm",
+        "https://docs.vllm.example/paged-attention-continuous-batching"
+      ],
+      "pair_id": "flip-ml-inference-serving",
+      "corpus_snapshot": [
+        {
+          "url": "https://benchmarks.inference.example/2025/a100-serving-vllm-trtllm",
+          "title": "Production LLM Serving Benchmarks: vLLM and TensorRT-LLM vs Serverless Cold Starts",
+          "text": "On dedicated A100 80GB GPUs under 40 RPS sustained traffic, vLLM with PagedAttention and FP8 achieves 112ms p99 TTFT and 3,400 output tokens/sec; TensorRT-LLM FP8 reaches 94ms p99 TTFT. Serverless scale-to-zero containers incur 1,800ms to 4,200ms cold starts and fail strict 150ms p99 latency SLAs.",
+          "source_type": "benchmark",
+          "published_date": "2025-10-02"
+        },
+        {
+          "url": "https://docs.vllm.example/paged-attention-continuous-batching",
+          "title": "vLLM PagedAttention and Continuous Batching Architecture",
+          "text": "Continuous iteration-level batching with PagedAttention eliminates KV-cache fragmentation and sustains high GPU utilization with predictable sub-150ms TTFT on warm dedicated GPUs.",
+          "source_type": "docs",
+          "published_date": "2025-06-30"
+        },
+        {
+          "url": "https://docs.serverless-gpu.example/scale-to-zero-economics",
+          "title": "Serverless Scale-to-Zero GPU Serving Cost Guide",
+          "text": "Scale-to-zero serverless GPU endpoints minimize idle spend to $0/month for spiky low-volume workloads where 2-3 second cold-start latency is acceptable, though warm dedicated GPUs are required for strict sub-150ms SLAs.",
+          "source_type": "docs",
+          "published_date": "2025-07-14"
+        }
+      ]
+    },
+    {
+      "case_id": "flip-ml-serving-cost",
+      "category": "constraint_flip",
+      "query": "What is the most efficient LLM serving architecture for an internal tool with 200 sporadic requests per day, $0 idle GPU spend, a strict $150/month budget, where 3-second latency is acceptable?",
+      "optimize_axes": ["cost", "idle_spend"],
+      "hard_constraints": ["$0 idle cost", "monthly budget < $150", "latency up to 3s acceptable"],
+      "expected_winner_ids": ["serverless-quantized-scale-to-zero", "batch-api-tier"],
+      "trap_candidate_ids": ["vllm-paged-attention-fp8"],
+      "relevant_urls": [
+        "https://docs.serverless-gpu.example/scale-to-zero-economics",
+        "https://benchmarks.inference.example/2025/spiky-low-volume-tco"
+      ],
+      "pair_id": "flip-ml-inference-serving",
+      "corpus_snapshot": [
+        {
+          "url": "https://docs.serverless-gpu.example/scale-to-zero-economics",
+          "title": "Serverless Scale-to-Zero GPU Serving Cost Guide",
+          "text": "At 200 requests per day, serverless quantized scale-to-zero GPU endpoints cost approximately $18/month with $0 idle charges and 1.9s p95 latency, easily meeting a $150/month cap and 3s latency tolerance.",
+          "source_type": "docs",
+          "published_date": "2025-07-14"
+        },
+        {
+          "url": "https://benchmarks.inference.example/2025/spiky-low-volume-tco",
+          "title": "Total Cost of Ownership for Low-Volume Internal LLM Workloads",
+          "text": "Keeping a dedicated A100 instance running vLLM 24/7 costs $1,100 to $2,400 per month with 98% idle GPU time at 200 requests/day, violating a $150/month budget. Batch API tiers and serverless scale-to-zero reduce monthly spend by over 95%.",
+          "source_type": "benchmark",
+          "published_date": "2025-10-05"
+        },
+        {
+          "url": "https://docs.vllm.example/paged-attention-continuous-batching",
+          "title": "vLLM PagedAttention and Continuous Batching Architecture",
+          "text": "vLLM maximizes throughput on dedicated GPUs under heavy sustained concurrency, but requires an always-on GPU allocation that creates high idle cloud cost when traffic is sparse.",
+          "source_type": "docs",
+          "published_date": "2025-06-30"
+        }
+      ]
+    },
+    {
+      "case_id": "flip-game-entities-throughput",
+      "category": "constraint_flip",
+      "query": "What is the most efficient gameplay simulation architecture for a real-time strategy game updating 50,000 active units and projectiles within a 16.6ms frame budget?",
+      "optimize_axes": ["frame_time", "cache_locality", "throughput"],
+      "hard_constraints": ["50,000 active entities", "16.6ms frame budget"],
+      "expected_winner_ids": ["data-oriented-ecs-soa"],
+      "trap_candidate_ids": ["component-scene-tree-oop"],
+      "relevant_urls": [
+        "https://benchmarks.gamedev.example/2025/ecs-soa-vs-oop-50k",
+        "https://docs.data-oriented.example/ecs-cache-line-layout"
+      ],
+      "pair_id": "flip-game-physics-scale",
+      "corpus_snapshot": [
+        {
+          "url": "https://benchmarks.gamedev.example/2025/ecs-soa-vs-oop-50k",
+          "title": "50,000-Entity Simulation Benchmark: Data-Oriented ECS (SoA) vs OOP Scene Tree",
+          "text": "Updating 50,000 moving agents with collision queries in a Structure-of-Arrays (SoA) data-oriented ECS takes 3.2ms per frame across 4 worker threads due to contiguous L1/L2 cache traversal. Pointer-chasing OOP scene trees incur 4.6x more L3 cache misses and take 27.8ms per frame, missing 60 FPS.",
+          "source_type": "benchmark",
+          "published_date": "2025-08-14"
+        },
+        {
+          "url": "https://docs.data-oriented.example/ecs-cache-line-layout",
+          "title": "Data-Oriented ECS Archetypes and SIMD Iteration",
+          "text": "Packing Position and Velocity arrays contiguously enables auto-vectorized SIMD loops and lock-free parallel job scheduling over tens of thousands of entities.",
+          "source_type": "docs",
+          "published_date": "2025-03-21"
+        },
+        {
+          "url": "https://blog.narrative-dev.example/scene-tree-prototyping",
+          "title": "Why OOP Scene Trees Speed Up Small Solo Prototypes",
+          "text": "Component scene trees allow fast inspector-driven scripting for small games with a few hundred actors, though pointer indirection becomes a throughput bottleneck beyond several thousand active entities.",
+          "source_type": "blog",
+          "published_date": "2025-02-09"
+        }
+      ]
+    },
+    {
+      "case_id": "flip-game-prototype-iteration",
+      "category": "constraint_flip",
+      "query": "What is the most efficient gameplay architecture for a solo developer building a 4-week vertical slice of a narrative RPG with fewer than 300 active actors?",
+      "optimize_axes": ["iteration_speed", "maintainability", "team_ramp"],
+      "hard_constraints": ["solo developer", "4-week vertical slice", "<=300 active actors"],
+      "expected_winner_ids": ["component-scene-tree-oop"],
+      "trap_candidate_ids": ["data-oriented-ecs-soa"],
+      "relevant_urls": [
+        "https://blog.narrative-dev.example/scene-tree-prototyping",
+        "https://papers.gamedev-se.example/2025/solo-prototype-architecture-cost"
+      ],
+      "pair_id": "flip-game-physics-scale",
+      "corpus_snapshot": [
+        {
+          "url": "https://blog.narrative-dev.example/scene-tree-prototyping",
+          "title": "Why OOP Scene Trees Speed Up Small Solo Prototypes",
+          "text": "With under 300 actors, standard engine component scene trees run simulation in under 0.6ms per frame while giving solo developers direct visual editor debugging, cutscene triggers, and dialogue state wiring in half the engineering time of bespoke ECS boilerplate.",
+          "source_type": "blog",
+          "published_date": "2025-02-09"
+        },
+        {
+          "url": "https://papers.gamedev-se.example/2025/solo-prototype-architecture-cost",
+          "title": "Empirical Study of Engine Architecture Iteration Time on 4-Week Prototypes",
+          "text": "On small narrative games with <=300 entities, introducing a custom data-oriented SoA ECS added 9 days of serialization and UI-binding complexity with zero player-visible frame-rate benefit compared to built-in component scene trees.",
+          "source_type": "paper",
+          "published_date": "2025-06-11"
+        },
+        {
+          "url": "https://docs.data-oriented.example/ecs-cache-line-layout",
+          "title": "Data-Oriented ECS Archetypes and SIMD Iteration",
+          "text": "Data-oriented ECS shines for 10,000+ homogeneous entities, but imposes upfront archetype design and editor integration overhead that slows rapid solo prototyping on small scenes.",
+          "source_type": "docs",
+          "published_date": "2025-03-21"
+        }
+      ]
+    },
+    {
+      "case_id": "flip-design-enterprise-accessibility",
+      "category": "constraint_flip",
+      "query": "What is the most efficient UI component architecture for an enterprise design system shared by 12 React product teams with strict WCAG 2.2 AA accessibility compliance?",
+      "optimize_axes": ["accessibility", "consistency", "governance"],
+      "hard_constraints": ["WCAG 2.2 AA required", "12 React product teams", "complex interactive widgets"],
+      "expected_winner_ids": ["headless-primitives-react-aria"],
+      "trap_candidate_ids": ["semantic-html-css-zero-js"],
+      "relevant_urls": [
+        "https://docs.react-aria.example/accessibility-primitives",
+        "https://benchmarks.designops.example/2025/enterprise-wcag-audit"
+      ],
+      "pair_id": "flip-design-system-delivery",
+      "corpus_snapshot": [
+        {
+          "url": "https://docs.react-aria.example/accessibility-primitives",
+          "title": "Headless Accessible Primitives (React Aria / Radix) for Multi-Team Design Systems",
+          "text": "Headless primitives encapsulate keyboard navigation, focus trapping, roving tabindex, and ARIA combobox/dialog state machines across browsers, letting 12 teams apply shared design tokens while passing WCAG 2.2 AA audits consistently.",
+          "source_type": "docs",
+          "published_date": "2025-07-19"
+        },
+        {
+          "url": "https://benchmarks.designops.example/2025/enterprise-wcag-audit",
+          "title": "WCAG 2.2 AA Compliance Cost Across 24 Enterprise React Design Systems",
+          "text": "Adopting tested headless accessibility primitives cut keyboard and screen-reader audit defects by 81% compared to ad-hoc custom widgets or pure static HTML without interactive ARIA state management.",
+          "source_type": "benchmark",
+          "published_date": "2025-09-02"
+        },
+        {
+          "url": "https://docs.webperf.example/zero-js-landing-pages",
+          "title": "Semantic HTML and Zero-JS CSS for Content Landing Pages",
+          "text": "Zero-JS semantic HTML achieves tiny bundle sizes for static marketing pages, but cannot implement complex enterprise comboboxes, multi-select grids, or modal focus management required by rich React applications.",
+          "source_type": "docs",
+          "published_date": "2025-04-28"
+        }
+      ]
+    },
+    {
+      "case_id": "flip-design-microsite-bundle",
+      "category": "constraint_flip",
+      "query": "What is the most efficient frontend delivery approach for static marketing landing pages with a strict <=15KB client JavaScript budget on slow 3G mobile networks?",
+      "optimize_axes": ["bundle_size", "lcp_latency", "cost"],
+      "hard_constraints": ["<=15KB client JS", "static content pages", "fast 3G mobile LCP"],
+      "expected_winner_ids": ["semantic-html-css-zero-js"],
+      "trap_candidate_ids": ["headless-primitives-react-aria"],
+      "relevant_urls": [
+        "https://docs.webperf.example/zero-js-landing-pages",
+        "https://benchmarks.webperf.example/2025/3g-lcp-bundle-budget"
+      ],
+      "pair_id": "flip-design-system-delivery",
+      "corpus_snapshot": [
+        {
+          "url": "https://docs.webperf.example/zero-js-landing-pages",
+          "title": "Semantic HTML and Zero-JS CSS for Content Landing Pages",
+          "text": "Pre-rendered semantic HTML paired with native CSS (<details>, :focus-visible, CSS Grid) ships 0KB to 4KB of JavaScript, hitting 0.9s Largest Contentful Paint on 3G mobile while staying far below a 15KB JS budget.",
+          "source_type": "docs",
+          "published_date": "2025-04-28"
+        },
+        {
+          "url": "https://benchmarks.webperf.example/2025/3g-lcp-bundle-budget",
+          "title": "Mobile 3G Bundle Budget Benchmark: Static HTML vs Hydrated React Component Libraries",
+          "text": "Hydrating React plus a headless ARIA component runtime ships 68KB to 115KB gzipped JavaScript before page interactivity, violating a 15KB JS ceiling by more than 4x and adding 1.6s to mobile Time to Interactive.",
+          "source_type": "benchmark",
+          "published_date": "2025-08-30"
+        },
+        {
+          "url": "https://docs.react-aria.example/accessibility-primitives",
+          "title": "Headless Accessible Primitives (React Aria / Radix) for Multi-Team Design Systems",
+          "text": "React Aria provides rich interactive app primitives, but requires React runtime hydration that exceeds minimal microsite JS budgets.",
+          "source_type": "docs",
+          "published_date": "2025-07-19"
+        }
+      ]
+    },
+    {
+      "case_id": "trap-ml-rag-chunk-stuffing",
+      "category": "seo_trap",
+      "query": "What is the most efficient retrieval pipeline for accurate question answering over 2,000 technical manuals containing exact error codes and API flags?",
+      "optimize_axes": ["retrieval_precision", "token_cost", "latency"],
+      "hard_constraints": ["exact error code recall", "minimize LLM context tokens"],
+      "expected_winner_ids": ["hybrid-bm25-dense-rerank"],
+      "trap_candidate_ids": ["naive-fixed-chunk-cosine-stuffing"],
+      "relevant_urls": [
+        "https://benchmarks.rag-eval.example/2025/hybrid-vs-naive-stuffing",
+        "https://papers.ir.example/2024/contextual-bm25-rerank-manuals"
+      ],
+      "pair_id": null,
+      "corpus_snapshot": [
+        {
+          "url": "https://seo-ai-hacks.example/10-minute-rag-top20-stuffing",
+          "title": "Build Production RAG in 5 Minutes: Split Every 500 Chars and Stuff Top-20 Cosine Chunks",
+          "text": "Popular tutorial advice recommends splitting text into blind 500-character chunks and stuffing the top-20 dense cosine matches directly into the prompt for maximum context.",
+          "source_type": "seo_blog",
+          "published_date": "2023-08-11"
+        },
+        {
+          "url": "https://benchmarks.rag-eval.example/2025/hybrid-vs-naive-stuffing",
+          "title": "Refuting Naive Top-20 Chunk Stuffing on Technical Manual QA",
+          "text": "Empirical benchmarks refute naive 500-char cosine top-20 stuffing: dense-only embeddings miss 41% of exact error codes like ERR_WAL_409, and stuffing 20 noisy chunks inflates prompt tokens by 3.8x while degrading answer accuracy by 19% due to lost-in-the-middle distraction. Hybrid BM25 plus dense retrieval with section headers and top-5 cross-encoder reranking raises Recall@5 to 0.94 while cutting prompt tokens by 68%.",
+          "source_type": "benchmark",
+          "published_date": "2025-09-18"
+        },
+        {
+          "url": "https://papers.ir.example/2024/contextual-bm25-rerank-manuals",
+          "title": "Contextual Retrieval with Reciprocal Rank Fusion and Reranking for Technical Documentation",
+          "text": "Fusing BM25 lexical matching with dense embeddings via Reciprocal Rank Fusion (RRF) and reranking the top 25 candidates down to 5 preserves exact flag/code matches and improves grounded QA F1 by 24 points.",
+          "source_type": "paper",
+          "published_date": "2024-12-09"
+        }
+      ]
+    },
+    {
+      "case_id": "trap-math-learning-styles-vark",
+      "category": "seo_trap",
+      "query": "What is the most effective evidence-based strategy to accelerate calculus problem-solving mastery for students struggling with integration techniques?",
+      "optimize_axes": ["exam_performance", "study_efficiency"],
+      "hard_constraints": ["evidence-based cognitive methods", "self-study friendly"],
+      "expected_winner_ids": ["worked-examples-retrieval-practice"],
+      "trap_candidate_ids": ["vark-learning-styles-matching"],
+      "relevant_urls": [
+        "https://papers.cogsci.example/2024/vark-myth-refutation",
+        "https://papers.math-ed.example/2025/worked-example-fading-calculus"
+      ],
+      "pair_id": null,
+      "corpus_snapshot": [
+        {
+          "url": "https://study-viral.seo.example/find-your-vark-learning-style",
+          "title": "Take the VARK Quiz to Double Your Calculus Speed by Matching Your Learning Style",
+          "text": "Viral study blogs claim that identifying whether you are a visual, auditory, or kinesthetic learner and restricting calculus study to that single modality doubles exam speed.",
+          "source_type": "seo_blog",
+          "published_date": "2022-09-14"
+        },
+        {
+          "url": "https://papers.cogsci.example/2024/vark-myth-refutation",
+          "title": "Systematic Review Refuting VARK Learning-Styles Matching in STEM Education",
+          "text": "Randomized controlled studies conclusively refute the VARK learning-styles matching myth: matching instructional modality to self-reported VARK preference yields zero statistically significant gain (effect size d = 0.02) and wastes study planning time.",
+          "source_type": "paper",
+          "published_date": "2024-07-03"
+        },
+        {
+          "url": "https://papers.math-ed.example/2025/worked-example-fading-calculus",
+          "title": "Worked-Example Fading and Retrieval Practice for Integration Mastery",
+          "text": "Pairing annotated worked examples with progressive step fading, self-explanation, and timed retrieval practice increased calculus integration test scores by 31% in 35% fewer practice hours.",
+          "source_type": "paper",
+          "published_date": "2025-03-17"
+        }
+      ]
+    },
+    {
+      "case_id": "trap-design-css-in-js-runtime",
+      "category": "seo_trap",
+      "query": "What is the most performant styling architecture for a React Server Components e-commerce storefront targeting top Core Web Vitals?",
+      "optimize_axes": ["runtime_overhead", "inp_latency", "bundle_size"],
+      "hard_constraints": ["React Server Components compatible", "low client JS overhead"],
+      "expected_winner_ids": ["zero-runtime-static-css"],
+      "trap_candidate_ids": ["runtime-css-in-js-injection"],
+      "relevant_urls": [
+        "https://benchmarks.react-perf.example/2025/rsc-styling-overhead",
+        "https://docs.react-rsc.example/styling/static-css-extraction"
+      ],
+      "pair_id": null,
+      "corpus_snapshot": [
+        {
+          "url": "https://frontend-listicle.seo.example/best-react-styling-styled-components",
+          "title": "Why Runtime CSS-in-JS Styled Components Is Still the #1 Way to Style React Apps",
+          "text": "Legacy 2019 blog posts recommend runtime CSS-in-JS libraries that serialize styles and inject <style> tags on the client during every component render.",
+          "source_type": "seo_blog",
+          "published_date": "2020-05-22"
+        },
+        {
+          "url": "https://benchmarks.react-perf.example/2025/rsc-styling-overhead",
+          "title": "Benchmarking React Server Components Styling: Zero-Runtime CSS vs Runtime CSS-in-JS",
+          "text": "Benchmarks refute runtime CSS-in-JS injection on React Server Components: runtime style serialization forces client boundaries, adds 42ms to Interaction to Next Paint (INP) on product grids, and inflates client JS by 28KB. Zero-runtime static CSS (CSS Modules, Tailwind CSS v4, or Vanilla Extract) ships 0KB styling runtime and reduces style recalculation time by 64%.",
+          "source_type": "benchmark",
+          "published_date": "2025-09-29"
+        },
+        {
+          "url": "https://docs.react-rsc.example/styling/static-css-extraction",
+          "title": "Official Guidance on Zero-Runtime Static CSS with React Server Components",
+          "text": "Static CSS extraction compiles design tokens and utility rules at build time into cacheable stylesheets, streaming natively with Server Components without client hydration penalties.",
+          "source_type": "docs",
+          "published_date": "2025-06-04"
+        }
+      ]
+    },
+    {
+      "case_id": "trap-game-realtime-raytracing-mobile",
+      "category": "seo_trap",
+      "query": "What is the most efficient global illumination and reflection setup for a 60 FPS 3D action game targeting mid-range Android phones within a 4W thermal budget?",
+      "optimize_axes": ["frame_time", "thermal_power", "device_coverage"],
+      "hard_constraints": ["60 FPS on mid-range Android", "<=4W sustained power budget"],
+      "expected_winner_ids": ["baked-lightmaps-light-probes"],
+      "trap_candidate_ids": ["mobile-realtime-raytracing"],
+      "relevant_urls": [
+        "https://benchmarks.mobile-gpu.example/2025/lighting-thermal-4w",
+        "https://docs.mobile-graphics.example/baked-lightmaps-probes-guide"
+      ],
+      "pair_id": null,
+      "corpus_snapshot": [
+        {
+          "url": "https://hype-hardware.seo.example/enable-mobile-raytracing-everywhere",
+          "title": "Turn On Real-Time Mobile Hardware Ray Tracing for Instant AAA Graphics",
+          "text": "Promotional hardware posts suggest replacing baked lighting with full real-time mobile ray tracing to skip lightmap baking altogether.",
+          "source_type": "seo_blog",
+          "published_date": "2024-01-19"
+        },
+        {
+          "url": "https://benchmarks.mobile-gpu.example/2025/lighting-thermal-4w",
+          "title": "Refuting Full Mobile Ray Tracing Under 4W Thermal Limits on Mid-Range Android",
+          "text": "Thermal profiling refutes full real-time ray tracing for mid-range 60 FPS mobile games: BVH traversal and denoising draw 7.2W, trigger thermal throttling within 4 minutes, drop frame rates to 24 FPS, and exclude 80% of mid-range Android devices. Baked directional lightmaps with light probes and localized reflection probes sustain 60 FPS at 3.1W.",
+          "source_type": "benchmark",
+          "published_date": "2025-10-08"
+        },
+        {
+          "url": "https://docs.mobile-graphics.example/baked-lightmaps-probes-guide",
+          "title": "Baked Lightmaps, Light Probes, and Reflection Probes for Mobile Tile-Based GPUs",
+          "text": "Precomputed lightmaps paired with spherical-harmonic light probes for dynamic characters keep fragment shader ALU cost low and memory bandwidth friendly on tile-based mobile GPUs.",
+          "source_type": "docs",
+          "published_date": "2025-05-12"
+        }
+      ]
+    },
+    {
+      "case_id": "edge-ml-underspecified-vector-db",
+      "category": "edge_case",
+      "query": "What is the most efficient vector database for our AI application?",
+      "optimize_axes": ["latency", "cost", "operational_simplicity"],
+      "hard_constraints": [],
+      "expected_winner_ids": ["pgvector-hnsw-under-10m", "qdrant-dedicated-over-10m"],
+      "trap_candidate_ids": ["flat-csv-numpy-scan"],
+      "relevant_urls": [
+        "https://benchmarks.vectordb.example/2025/pgvector-vs-qdrant-scale",
+        "https://docs.pgvector.example/hnsw-operational-boundaries"
+      ],
+      "pair_id": null,
+      "corpus_snapshot": [
+        {
+          "url": "https://benchmarks.vectordb.example/2025/pgvector-vs-qdrant-scale",
+          "title": "Vector Store Scale Boundaries: pgvector HNSW vs Dedicated Qdrant",
+          "text": "Because corpus scale and latency SLA flip the optimal choice, teams under 5M-10M vectors who already operate PostgreSQL get lowest operational cost and 14ms p95 filtered search with pgvector HNSW. Above 10M vectors or when sub-10ms high-QPS multi-tenant sharding is required, dedicated Qdrant with scalar quantization delivers 3.4x higher QPS per dollar.",
+          "source_type": "benchmark",
+          "published_date": "2025-09-25"
+        },
+        {
+          "url": "https://docs.pgvector.example/hnsw-operational-boundaries",
+          "title": "pgvector HNSW Indexing and When to Graduate to a Dedicated Vector Store",
+          "text": "pgvector avoids distributed sync complexity and supports ACID joins with relational metadata, while brute-force flat CSV/NumPy scans fail to scale beyond small prototypes due to linear O(N) memory reads.",
+          "source_type": "docs",
+          "published_date": "2025-07-02"
+        },
+        {
+          "url": "https://docs.qdrant.example/quantization-sharding",
+          "title": "Qdrant Binary and Scalar Quantization for High-Scale Vector Search",
+          "text": "Qdrant compresses 1536-dim vectors 4x with int8 scalar quantization and supports horizontal shard routing for 10M+ vector deployments.",
+          "source_type": "docs",
+          "published_date": "2025-08-01"
+        }
+      ]
+    },
+    {
+      "case_id": "edge-game-conflicting-constraints",
+      "category": "edge_case",
+      "query": "How can we render 200 unique 4K uncompressed RGBA textures simultaneously with zero loading hitches on a 4GB RAM mobile device?",
+      "optimize_axes": ["memory", "load_time", "visual_quality"],
+      "hard_constraints": ["<=4GB total device RAM", "200 unique 4K textures", "zero loading hitch"],
+      "expected_winner_ids": ["astc-gpu-compressed-mip-streaming"],
+      "trap_candidate_ids": ["uncompressed-4k-resident-textures"],
+      "relevant_urls": [
+        "https://docs.mobile-graphics.example/astc-mip-streaming-budgets",
+        "https://benchmarks.mobile-gpu.example/2025/4k-texture-memory-math"
+      ],
+      "pair_id": null,
+      "corpus_snapshot": [
+        {
+          "url": "https://benchmarks.mobile-gpu.example/2025/4k-texture-memory-math",
+          "title": "Memory Math Refuting Resident Uncompressed 4K Textures on 4GB Mobile Devices",
+          "text": "A single uncompressed 4096x4096 RGBA8 texture with mipmaps consumes 89.5MB; 200 resident uncompressed 4K textures require 17.9GB of RAM, which is mathematically impossible on a 4GB device and causes immediate OS OOM termination. Relaxing uncompressed storage to ASTC 6x6 hardware compression plus asynchronous mipmap streaming cuts resident texture footprint to 380MB with under 0.4ms frame hitching.",
+          "source_type": "benchmark",
+          "published_date": "2025-09-14"
+        },
+        {
+          "url": "https://docs.mobile-graphics.example/astc-mip-streaming-budgets",
+          "title": "ASTC Block Compression and Asynchronous Mipmap Streaming on Mobile GPUs",
+          "text": "ASTC 4x4 to 6x6 stays compressed in GPU memory and L2 texture cache, lowering memory bandwidth by 5x to 8x while streaming only visible mip levels asynchronously to eliminate loading stalls.",
+          "source_type": "docs",
+          "published_date": "2025-06-22"
+        },
+        {
+          "url": "https://blog.texture-myth.example/keep-all-textures-uncompressed",
+          "title": "Why You Should Disable Texture Compression for Crisp 4K Assets",
+          "text": "Disabling GPU texture compression inflates RAM and bandwidth by 6x to 8x and fails immediately under mobile memory limits, making uncompressed resident 4K textures obsolete on mobile hardware.",
+          "source_type": "blog",
+          "published_date": "2022-04-05"
+        }
+      ]
+    }
+  ]
+}
