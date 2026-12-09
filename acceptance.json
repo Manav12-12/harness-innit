@@ -14,8 +14,7 @@
       "mandatory": true,
       "review_required": true,
       "execution": {
-        "command": ["/home/sugoi/Projects/convergence-eval-harness/.venv/bin/python", "-m", "pytest", "-q"],
-        "env": {"PYTHONPATH": "src"},
+        "command": ["uv", "run", "--locked", "pytest", "-q"],
         "timeout_seconds": 180
       }
     },
@@ -29,8 +28,7 @@
       "mandatory": true,
       "review_required": true,
       "execution": {
-        "command": ["/home/sugoi/Projects/convergence-eval-harness/.venv/bin/python", "-m", "pytest", "tests/test_e2e_eff_research_cli.py", "-v"],
-        "env": {"PYTHONPATH": "src"},
+        "command": ["uv", "run", "--locked", "pytest", "tests/test_e2e_eff_research_cli.py", "-v"],
         "timeout_seconds": 180
       }
     },
@@ -44,8 +42,7 @@
       "mandatory": true,
       "review_required": true,
       "execution": {
-        "command": ["/home/sugoi/Projects/convergence-eval-harness/.venv/bin/python", "-c", "import pathlib, subprocess, sys, tempfile; d = tempfile.mkdtemp(); rc = subprocess.call([sys.executable, '-m', 'convergence_eval.cli', 'run', '--dataset', 'datasets/efficiency_bench_v1.json', '--adapter', 'simulated', '--configs', 'single_step,full_convergence', '--trials', '2', '--out-dir', d]); assert rc == 0; assert (pathlib.Path(d)/'report.md').exists(); assert '<svg' in (pathlib.Path(d)/'pareto.svg').read_text()"],
-        "env": {"PYTHONPATH": "src"},
+        "command": ["uv", "run", "--locked", "python", "-c", "import pathlib, subprocess, sys, tempfile; d = tempfile.mkdtemp(); rc = subprocess.call([sys.executable, '-m', 'convergence_eval.cli', 'run', '--dataset', 'datasets/efficiency_bench_v1.json', '--adapter', 'simulated', '--configs', 'single_step,full_convergence', '--trials', '2', '--out-dir', d]); assert rc == 0; assert (pathlib.Path(d)/'report.md').exists(); assert '<svg' in (pathlib.Path(d)/'pareto.svg').read_text()"],
         "timeout_seconds": 120
       }
     },

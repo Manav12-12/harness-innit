@@ -29,6 +29,8 @@ from convergence_eval.regression import (
 from convergence_eval.report import render_pareto_svg, render_suite_markdown
 from convergence_eval.runner import (
     DEFAULT_EFF_RESEARCH_BINARY,
+    DEFAULT_EFF_RESEARCH_PROJECT,
+    resolve_eff_research_project,
     EvalRunner,
     SimulatedModeAdapter,
 )
@@ -473,8 +475,22 @@ def test_cli_run_with_replay_adapter_and_invalid_inputs(tmp_path: Path) -> None:
 
 
 def test_cli_run_with_real_eff_research_cli_adapter(tmp_path: Path) -> None:
-    binary = os.environ.get("EFF_RESEARCH_BIN", "").strip() or DEFAULT_EFF_RESEARCH_BINARY
-    assert Path(binary).is_file(), f"eff-research CLI binary not found at {binary}"
+    env_project = os.environ.get("EFF_RESEARCH_PROJECT", "").strip()
+    env_bin = os.environ.get("EFF_RESEARCH_BIN", "").strip()
+    target_args: list[str]
+    if env_project:
+        project_path = Path(env_project).expanduser().resolve()
+        assert (project_path / "uv.lock").is_file(), f"eff-research uv checkout not found at {project_path}"
+        target_args = ["--eff-research-project", str(project_path)]
+    elif env_bin:
+        assert Path(env_bin).is_file(), f"eff-research CLI binary not found at {env_bin}"
+        target_args = ["--eff-research-bin", env_bin]
+    else:
+        project_path = resolve_eff_research_project()
+        assert project_path is not None and (project_path / "uv.lock").is_file(), (
+            f"eff-research uv checkout not found at {DEFAULT_EFF_RESEARCH_PROJECT}"
+        )
+        target_args = ["--eff-research-project", str(project_path)]
 
     out_dir = tmp_path / "cli_out"
     rc = main(
@@ -484,8 +500,7 @@ def test_cli_run_with_real_eff_research_cli_adapter(tmp_path: Path) -> None:
             str(DEFAULT_DATASET_PATH),
             "--adapter",
             "cli",
-            "--eff-research-bin",
-            binary,
+            *target_args,
             "--configs",
             "single_step,full_convergence",
             "--trials",

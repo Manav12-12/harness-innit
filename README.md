@@ -38,11 +38,10 @@ It runs reproducible multi-trial ablations (`single_step`, `no_adversarial`, `fu
 
 ## Installation
 
-Create a virtual environment (Python 3.11+) and install the package with dev dependencies:
+Sync the locked `uv` environment (Python 3.11+):
 
 ```bash
-python -m venv .venv
-.venv/bin/pip install -e ".[dev]"
+uv sync --locked
 ```
 
 ## CLI Usage (`conv-eval`)
@@ -63,10 +62,10 @@ conv-eval run \
 Run against the real `eff-research` CLI offline using `--corpus-json` and `EFF_AGENT_PROVIDER=mock`:
 
 ```bash
-conv-eval run \
+uv run --locked conv-eval run \
   --dataset datasets/efficiency_bench_v1.json \
   --adapter cli \
-  --eff-research-bin /home/sugoi/Projects/efficiency-research-agent/.venv/bin/eff-research \
+  --eff-research-project /home/sugoi/Projects/efficiency-research-agent \
   --provider mock \
   --configs single_step,full_convergence \
   --trials 1 \
@@ -136,8 +135,8 @@ conv-eval gate \
 ## Running Tests
 
 The entire test suite runs offline with zero external network calls and zero API keys required.
-The end-to-end CLI test invokes the real `eff-research` binary (defaulting to `/home/sugoi/Projects/efficiency-research-agent/.venv/bin/eff-research`, overridable via `EFF_RESEARCH_BIN`).
+The end-to-end CLI test invokes the real `eff-research` CLI through `uv` against `/home/sugoi/Projects/efficiency-research-agent` (overridable via `EFF_RESEARCH_PROJECT` or `EFF_RESEARCH_BIN`).
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q
+uv run --locked pytest -q
 ```

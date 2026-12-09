@@ -8,24 +8,39 @@ from convergence_eval.graders_judge import MockJudge
 from convergence_eval.models import EvalDataset, GateThresholds
 from convergence_eval.regression import EXIT_PASS, compare_suites, evaluate_gate
 from convergence_eval.runner import (
-    DEFAULT_EFF_RESEARCH_BINARY,
+    DEFAULT_EFF_RESEARCH_PROJECT,
     EfficiencyAgentCLIAdapter,
     EvalRunner,
+    resolve_eff_research_command,
+    resolve_eff_research_project,
 )
 
 
-def _locate_eff_research_bin() -> Path:
-    raw = os.environ.get("EFF_RESEARCH_BIN", "").strip() or DEFAULT_EFF_RESEARCH_BINARY
-    path = Path(raw)
-    assert path.is_file(), (
-        f"Real eff-research CLI binary not found at {path}. "
-        "Set EFF_RESEARCH_BIN if installed elsewhere."
+def _locate_eff_research_target() -> tuple[str, Path | None]:
+    env_project = os.environ.get("EFF_RESEARCH_PROJECT", "").strip()
+    if env_project:
+        project_path = Path(env_project).expanduser().resolve()
+        assert (project_path / "pyproject.toml").is_file() and (project_path / "uv.lock").is_file(), (
+            f"EFF_RESEARCH_PROJECT does not look like a uv-managed checkout: {project_path}"
+        )
+        return "eff-research", project_path
+
+    env_bin = os.environ.get("EFF_RESEARCH_BIN", "").strip()
+    if env_bin:
+        path = Path(env_bin)
+        assert path.is_file(), f"Real eff-research CLI binary not found at {path}."
+        return str(path), None
+
+    project_path = resolve_eff_research_project()
+    assert project_path is not None and (project_path / "uv.lock").is_file(), (
+        f"Real efficiency-research-agent uv checkout not found at {DEFAULT_EFF_RESEARCH_PROJECT}. "
+        "Set EFF_RESEARCH_PROJECT or EFF_RESEARCH_BIN if installed elsewhere."
     )
-    return path
+    return "eff-research", project_path
 
 
 def test_e2e_runs_real_eff_research_cli_end_to_end(tmp_path: Path) -> None:
-    binary = _locate_eff_research_bin()
+    binary, project = _locate_eff_research_target()
     full_dataset = load_dataset(DEFAULT_DATASET_PATH)
     subset = EvalDataset(
         dataset_version=full_dataset.dataset_version,
@@ -33,11 +48,16 @@ def test_e2e_runs_real_eff_research_cli_end_to_end(tmp_path: Path) -> None:
     )
 
     adapter = EfficiencyAgentCLIAdapter(
-        binary=str(binary),
+        binary=binary,
+        project=project,
         mode="full_convergence",
         provider="mock",
         work_dir=tmp_path / "runs",
     )
+    if project is not None:
+        assert adapter.command[1:4] == ["run", "--locked", "--project"]
+        assert Path(adapter.command[4]) == project
+        assert adapter.command[5] == "eff-research"
     suite = EvalRunner(
         subset,
         adapter,
@@ -75,7 +95,7 @@ def test_e2e_runs_real_eff_research_cli_end_to_end(tmp_path: Path) -> None:
 
 
 def test_e2e_eff_research_cli_single_step_vs_full_convergence_diff(tmp_path: Path) -> None:
-    binary = _locate_eff_research_bin()
+    binary, project = _locate_eff_research_target()
     full_dataset = load_dataset(DEFAULT_DATASET_PATH)
     subset = EvalDataset(
         dataset_version=full_dataset.dataset_version,
@@ -85,7 +105,8 @@ def test_e2e_eff_research_cli_single_step_vs_full_convergence_diff(tmp_path: Pat
     single_suite = EvalRunner(
         subset,
         EfficiencyAgentCLIAdapter(
-            binary=str(binary),
+            binary=binary,
+            project=project,
             mode="single_step",
             provider="mock",
             work_dir=tmp_path / "single",
@@ -97,7 +118,8 @@ def test_e2e_eff_research_cli_single_step_vs_full_convergence_diff(tmp_path: Pat
     full_suite = EvalRunner(
         subset,
         EfficiencyAgentCLIAdapter(
-            binary=str(binary),
+            binary=binary,
+            project=project,
             mode="full_convergence",
             provider="mock",
             work_dir=tmp_path / "full",

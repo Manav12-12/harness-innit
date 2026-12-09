@@ -27,9 +27,11 @@ from convergence_eval.models import (
 VALID_MODES: frozenset[str] = frozenset(
     {"single_step", "no_adversarial", "full_convergence"}
 )
+DEFAULT_EFF_RESEARCH_PROJECT = "/home/sugoi/Projects/efficiency-research-agent"
 DEFAULT_EFF_RESEARCH_BINARY = (
     "/home/sugoi/Projects/efficiency-research-agent/.venv/bin/eff-research"
 )
+_STRIP_SUBPROCESS_ENV_KEYS = ("VIRTUAL_ENV", "PYTHONHOME", "__PYVENV_LAUNCHER__")
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
@@ -103,6 +105,19 @@ class TraceReplayAdapter:
         )
 
 
+def resolve_eff_research_project(project: str | Path | None = None) -> Path | None:
+    """Resolve an efficiency-research-agent checkout directory honoring EFF_RESEARCH_PROJECT."""
+    if project is not None and str(project).strip():
+        return Path(project).expanduser().resolve()
+    env_project = os.environ.get("EFF_RESEARCH_PROJECT", "").strip()
+    if env_project:
+        return Path(env_project).expanduser().resolve()
+    default_path = Path(DEFAULT_EFF_RESEARCH_PROJECT)
+    if (default_path / "pyproject.toml").is_file() and (default_path / "uv.lock").is_file():
+        return default_path.resolve()
+    return None
+
+
 def resolve_eff_research_binary(binary: str | Path = "eff-research") -> str:
     """Resolve the eff-research executable path honoring EFF_RESEARCH_BIN and PATH."""
     binary_str = str(binary)
@@ -123,6 +138,36 @@ def resolve_eff_research_binary(binary: str | Path = "eff-research") -> str:
     return binary_str
 
 
+def resolve_eff_research_command(
+    binary: str | Path = "eff-research",
+    project: str | Path | None = None,
+) -> list[str]:
+    """Resolve the command prefix to invoke eff-research via uv or an explicit binary override."""
+    binary_str = str(binary)
+    if binary_str != "eff-research":
+        return [binary_str]
+
+    if project is not None and str(project).strip():
+        uv_bin = shutil.which("uv") or "uv"
+        return [uv_bin, "run", "--locked", "--project", str(Path(project).expanduser().resolve()), "eff-research"]
+
+    env_project = os.environ.get("EFF_RESEARCH_PROJECT", "").strip()
+    if env_project:
+        uv_bin = shutil.which("uv") or "uv"
+        return [uv_bin, "run", "--locked", "--project", str(Path(env_project).expanduser().resolve()), "eff-research"]
+
+    env_bin = os.environ.get("EFF_RESEARCH_BIN", "").strip()
+    if env_bin:
+        return [env_bin]
+
+    default_project = resolve_eff_research_project()
+    uv_bin = shutil.which("uv")
+    if default_project is not None and uv_bin is not None:
+        return [uv_bin, "run", "--locked", "--project", str(default_project), "eff-research"]
+
+    return [resolve_eff_research_binary(binary)]
+
+
 class EfficiencyAgentCLIAdapter:
     """Invokes the real `eff-research` CLI subprocess against an offline --corpus-json."""
 
@@ -131,6 +176,7 @@ class EfficiencyAgentCLIAdapter:
         binary: str | Path = "eff-research",
         mode: str = "full_convergence",
         *,
+        project: Path | str | None = None,
         provider: str | None = "mock",
         retrieval_mode: str = "hybrid",
         max_cycles: int | None = None,
@@ -144,7 +190,9 @@ class EfficiencyAgentCLIAdapter:
             raise ValueError(
                 f"Invalid mode {mode!r}; expected one of {sorted(VALID_MODES)}"
             )
-        self.binary = resolve_eff_research_binary(binary)
+        self.project = Path(project).expanduser().resolve() if project is not None and str(project).strip() else None
+        self.command = resolve_eff_research_command(binary=binary, project=self.project)
+        self.binary = self.command[0] if len(self.command) == 1 else resolve_eff_research_binary(binary)
         self.mode = mode
         self.provider = provider
         self.retrieval_mode = retrieval_mode
@@ -161,7 +209,7 @@ class EfficiencyAgentCLIAdapter:
         return self.mode
 
     def _build_env(self) -> dict[str, str]:
-        env = dict(os.environ)
+        env = {k: v for k, v in os.environ.items() if k not in _STRIP_SUBPROCESS_ENV_KEYS}
         if self.provider is not None and "EFF_AGENT_PROVIDER" not in self.extra_env:
             env["EFF_AGENT_PROVIDER"] = self.provider
         env.update(self.extra_env)
@@ -186,7 +234,7 @@ class EfficiencyAgentCLIAdapter:
 
         effective_mode = self._effective_mode(config_name)
         cmd: list[str] = [
-            self.binary,
+            *self.command,
             "run",
             case.query,
             "--mode",
@@ -925,10 +973,13 @@ class EvalRunner:
 __all__ = [
     "AgentAdapter",
     "DEFAULT_EFF_RESEARCH_BINARY",
+    "DEFAULT_EFF_RESEARCH_PROJECT",
     "EfficiencyAgentCLIAdapter",
     "EvalRunner",
     "SimulatedModeAdapter",
     "TraceReplayAdapter",
     "VALID_MODES",
     "resolve_eff_research_binary",
+    "resolve_eff_research_command",
+    "resolve_eff_research_project",
 ]

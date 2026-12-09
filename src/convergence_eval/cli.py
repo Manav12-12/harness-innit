@@ -105,6 +105,7 @@ def _build_adapter(
         work_dir = out_dir / "cli_runs" / _safe_filename(config_name)
         return EfficiencyAgentCLIAdapter(
             binary=args.eff_research_bin,
+            project=args.eff_research_project,
             mode=mode,
             provider=args.provider,
             retrieval_mode=args.retrieval_mode,
@@ -361,7 +362,12 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--eff-research-bin",
         default="eff-research",
-        help="Path to eff-research CLI executable (used with --adapter cli).",
+        help="Path to eff-research CLI executable override (used with --adapter cli).",
+    )
+    run_parser.add_argument(
+        "--eff-research-project",
+        default=None,
+        help="Path to efficiency-research-agent checkout to invoke via uv (used with --adapter cli).",
     )
     run_parser.add_argument(
         "--provider",

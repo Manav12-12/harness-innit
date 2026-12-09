@@ -16,12 +16,12 @@ knowledge:
   max_chars: 28000
 task_checks:
   - id: unit-tests
-    command: ["/home/sugoi/Projects/convergence-eval-harness/.venv/bin/python", "-m", "pytest", "-q"]
+    command: ["uv", "run", "--locked", "pytest", "-q"]
     timeout_seconds: 120
     category: unit
 integration_checks:
   - id: full-test-suite
-    command: ["/home/sugoi/Projects/convergence-eval-harness/.venv/bin/python", "-m", "pytest", "-q"]
+    command: ["uv", "run", "--locked", "pytest", "-q"]
     timeout_seconds: 180
     category: unit
 limits:

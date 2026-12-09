@@ -33,6 +33,7 @@ from convergence_eval.runner import (
     SimulatedModeAdapter,
     TraceReplayAdapter,
     resolve_eff_research_binary,
+    resolve_eff_research_command,
 )
 
 
@@ -334,9 +335,19 @@ def test_runner_and_adapter_reject_invalid_arguments(
     with pytest.raises(ValueError):
         EvalRunner(ds, SimulatedModeAdapter("full_convergence"), MockJudge(), trials_per_case=0)
 
+    monkeypatch.delenv("EFF_RESEARCH_PROJECT", raising=False)
     monkeypatch.setenv("EFF_RESEARCH_BIN", "/custom/bin/eff-research")
     assert resolve_eff_research_binary() == "/custom/bin/eff-research"
     assert resolve_eff_research_binary("/explicit/bin/eff-research") == "/explicit/bin/eff-research"
+    assert resolve_eff_research_command() == ["/custom/bin/eff-research"]
+
+    custom_project = tmp_path / "eff-checkout"
+    custom_project.mkdir()
+    monkeypatch.setenv("EFF_RESEARCH_PROJECT", str(custom_project))
+    cmd = resolve_eff_research_command()
+    assert cmd[1:] == ["run", "--locked", "--project", str(custom_project.resolve()), "eff-research"]
+    explicit_cmd = resolve_eff_research_command(project=custom_project)
+    assert explicit_cmd[1:] == ["run", "--locked", "--project", str(custom_project.resolve()), "eff-research"]
 
     failing_script = tmp_path / "fail_cli.sh"
     failing_script.write_text("#!/bin/sh\necho 'boom' >&2\nexit 1\n", encoding="utf-8")
