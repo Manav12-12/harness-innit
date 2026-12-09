@@ -950,3 +950,91 @@ def test_citation_and_claim_support_require_valid_exact_urls(
 @pytest.mark.parametrize("url", ["https://[invalid", "https://host:badport"])
 def test_canonicalize_url_rejects_malformed_authorities(url: str) -> None:
     assert canonicalize_url(url) is None
+
+
+@pytest.mark.parametrize(
+    ("evidence", "supported", "unsupported"),
+    [
+        (
+            "Model A has 10 layers and 20 heads.",
+            "Model A has 20 heads and 10 layers",
+            "Model A has 20 layers and 10 heads",
+        ),
+        (
+            "Model A has 20 layers and 10 heads.",
+            "Model A has 10 heads and 20 layers",
+            "Model A has 10 layers and 20 heads",
+        ),
+        (
+            "Model A has 10 layers 20 heads.",
+            "Model A has 20 heads and 10 layers",
+            "Model A has 20 layers and 10 heads",
+        ),
+        (
+            "Model A has up to 10 layers and 20 heads.",
+            "Model A has 20 heads and at most 10 layers",
+            "Model A has 10 layers and up to 20 heads",
+        ),
+        (
+            "Model A has 20 attention layers and 10 attention heads.",
+            "Model A has 10 attention heads and 20 attention layers",
+            "Model A has 10 attention layers and 20 attention heads",
+        ),
+        (
+            "Cluster A nodes: 1, workers = 10.",
+            "Cluster A has 10 workers and 1 node",
+            "Cluster A has 1 worker and 10 nodes",
+        ),
+        (
+            "Model A layers: 10, heads = 1.",
+            "Model A has 1 head and 10 layers",
+            "Model A has 10 heads and 1 layer",
+        ),
+    ],
+)
+def test_quantity_support_binds_counts_to_properties(
+    evidence: str, supported: str, unsupported: str
+) -> None:
+    url = "https://bench.example.test/model"
+    trace = {
+        "retrieved_evidence": [{"url": url, "text": evidence}],
+        "report": {"playbook_steps": [supported, unsupported], "cited_urls": [url]},
+    }
+    assert grade_claim_support(trace) == (0.5, [unsupported])
+
+
+@pytest.mark.parametrize(
+    ("evidence", "supported", "unsupported"),
+    [
+        ("up to ", "up to ", ""),
+        ("up to ", "at most ", "at least "),
+        ("at most ", "no more than ", ""),
+        ("<= ", "up to ", ""),
+        ("under ", "<", "at most "),
+        ("<", "under ", ""),
+        ("below ", "less than ", ""),
+        ("almost ", "nearly ", ""),
+        ("at least ", ">= ", ""),
+        ("no less than ", "at least ", "up to "),
+        ("over ", ">", ""),
+        ("above ", "more than ", "at least "),
+        ("about ", "~", ""),
+        ("around ", "roughly ", ""),
+        ("approximately ", "about ", "at least "),
+    ],
+)
+def test_quantity_support_preserves_qualifiers(
+    evidence: str, supported: str, unsupported: str
+) -> None:
+    prefix = "The cache reduces latency by "
+    url = "https://bench.example.test/cache"
+    trace = {
+        "retrieved_evidence": [
+            {"url": url, "text": f"{prefix.rstrip() if evidence == '<' else prefix}{evidence}10%."}
+        ],
+        "report": {
+            "playbook_steps": [f"{prefix}{supported}10%", f"{prefix}{unsupported}10%"],
+            "cited_urls": [url],
+        },
+    }
+    assert grade_claim_support(trace) == (0.5, [f"{prefix}{unsupported}10%"])
