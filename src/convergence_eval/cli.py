@@ -123,6 +123,8 @@ def _load_calibration_records(path: Path, *, role: str) -> list[dict[str, Any]]:
         raise FileNotFoundError(f"{role} file not found: {path}")
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
+    except RecursionError as exc:
+        raise ValueError(f"Invalid JSON in {role} file {path}: nesting is too deep") from exc
     except json.JSONDecodeError as exc:
         raise ValueError(f"Invalid JSON in {role} file {path}: {exc}") from exc
 
@@ -162,7 +164,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
             raise ValueError(f"--max-tokens must be >= 1, got {args.max_tokens}")
 
         configs = _parse_configs(args.configs)
-        dataset = load_dataset(args.dataset)
+        try:
+            dataset = load_dataset(args.dataset)
+        except RecursionError as exc:
+            raise ValueError(f"Invalid JSON in dataset {args.dataset}: nesting is too deep") from exc
         if args.limit is not None:
             dataset = EvalDataset(
                 dataset_version=dataset.dataset_version,
@@ -188,6 +193,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 trials_per_case=args.trials,
             )
             suite = runner.run(config_name)
+        except RecursionError:
+            print("error: JSON nesting is too deep in the agent trace", file=sys.stderr)
+            return EXIT_INVALID_INPUT
         except (FileNotFoundError, ValueError, DatasetValidationError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return EXIT_INVALID_INPUT

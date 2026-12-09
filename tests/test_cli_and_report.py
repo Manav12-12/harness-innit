@@ -819,3 +819,31 @@ def test_gate_subprocess_validates_suite_case_count(
     if expected_error:
         assert str(candidate) in proc.stderr
         assert expected_error in proc.stderr
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["gate", "--baseline", "{path}", "--candidate", "{path}"],
+        ["compare", "--baseline", "{path}", "--candidate", "{path}"],
+        ["calibrate", "--human", "{path}", "--judge", "{path}"],
+        ["run", "--dataset", "{path}", "--out-dir", "{directory}"],
+    ],
+)
+def test_cli_subprocess_rejects_deeply_nested_json(
+    tmp_path: Path, arguments: list[str]
+) -> None:
+    nested = tmp_path / "nested.json"
+    nested.write_text("[" * 20_000 + "]" * 20_000, encoding="utf-8")
+    script = Path(sys.executable).with_name("conv-eval")
+    command = [str(script)] if script.is_file() else [sys.executable, "-m", "convergence_eval.cli"]
+    proc = subprocess.run(
+        [*command, *(arg.format(path=nested, directory=tmp_path) for arg in arguments)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == EXIT_INVALID_INPUT, proc.stderr
+    assert "Traceback" not in proc.stderr
+    assert "nesting" in proc.stderr
+    assert str(nested) in proc.stderr

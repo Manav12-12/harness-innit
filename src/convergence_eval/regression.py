@@ -51,6 +51,10 @@ def load_suite_result(path: Path | str) -> SuiteResult:
     payload = file_path.read_text(encoding="utf-8")
     try:
         raw = json.loads(payload)
+    except RecursionError as exc:
+        raise SuiteSchemaError(
+            f"Invalid JSON in suite result {file_path}: nesting is too deep"
+        ) from exc
     except ValueError as exc:
         raise SuiteSchemaError(f"Invalid JSON in suite result {file_path}: {exc}") from exc
 
