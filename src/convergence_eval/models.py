@@ -492,6 +492,8 @@ class SuiteResult:
         if trials_per_case < 1:
             raise ValueError("trials_per_case must be >= 1")
         case_count = fields.read("case_count", _int, len(cases))
+        if "cases" in fields.data and case_count != len(cases):
+            raise ValueError("case_count must match the length of cases")
         return cls(
             config_name=fields.read("config_name", _string),
             dataset_version=fields.read("dataset_version", _string),
