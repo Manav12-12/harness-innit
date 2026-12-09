@@ -665,3 +665,57 @@ def test_cli_replay_claim_support_binds_quantities(
     grade = suite.cases[0].trials[0].deterministic
     assert grade.unsupported_claims == [unsupported]
     assert grade.claim_support_score == 0.5
+
+
+@pytest.mark.parametrize(
+    ("field_path", "invalid_value", "expected_type"),
+    [
+        (("cases", 0), None, "an object"),
+        (("cases", 0, "trials"), {}, "a list"),
+        (("cases", 0, "trials", 0), None, "an object"),
+        (("cases", 0, "trials", 0, "deterministic"), None, "an object"),
+        (("cases", 0, "trials", 0, "efficiency"), [], "an object"),
+        (("cases", 0, "trials", 0, "judge"), None, "an object"),
+        (("cases", 0, "trials", 0, "trace"), [], "an object"),
+        (("cases", 0, "trials", 0, "passed"), "false", "a boolean"),
+        (("cases", 0, "trials", 0, "deterministic", "unsupported_claims"), "claim", "a list"),
+        (("cases", 0, "avg_quality"), float("nan"), "a finite number"),
+        (("pair_results",), [], "an object"),
+        (("pair_results", "pair"), None, "an object"),
+        (("pair_results", "pair", "case_ids"), 3, "a list"),
+    ],
+)
+def test_gate_subprocess_rejects_malformed_nested_suite_fields(
+    tmp_path: Path, field_path: tuple[str | int, ...], invalid_value: object, expected_type: str
+) -> None:
+    _, _, full = _build_simulated_suites(trials=1)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(full.to_json(), encoding="utf-8")
+    candidate = tmp_path / "candidate.json"
+    payload = full.to_dict()
+    payload["pair_results"]["pair"] = {"case_ids": [full.cases[0].case_id], "passed": True}
+    parent = payload
+    for key in field_path[:-1]:
+        parent = parent[key]
+    parent[field_path[-1]] = invalid_value
+    if field_path == ("cases", 0):
+        payload["cases"] = [None]
+        payload["case_count"] = 1
+    candidate.write_text(json.dumps(payload), encoding="utf-8")
+
+    script = Path(sys.executable).with_name("conv-eval")
+    command = [str(script)] if script.is_file() else [sys.executable, "-m", "convergence_eval.cli"]
+    proc = subprocess.run(
+        [*command, "gate", "--baseline", str(baseline), "--candidate", str(candidate)],
+        env={**os.environ, "PYTHONPATH": str(WORKSPACE_ROOT / "src")},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    display_path = "".join(
+        f"[{key}]" if isinstance(key, int) else f".{key}" for key in field_path
+    ).lstrip(".")
+    assert proc.returncode == EXIT_INVALID_INPUT, proc.stderr
+    assert "Traceback" not in proc.stderr
+    assert str(candidate) in proc.stderr
+    assert f"{display_path} must be {expected_type}" in proc.stderr
