@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from fractions import Fraction
 from itertools import combinations
 import math
 import re
@@ -182,15 +183,15 @@ _EXTREME_CLAIM_TERMS: frozenset[str] = frozenset(
     {"guarantees", "guaranteed", "unlimited", "infinite"}
 )
 
-_SCALE_MULTIPLIERS: dict[str, float] = {
-    "k": 1e3,
-    "thousand": 1e3,
-    "m": 1e6,
-    "million": 1e6,
-    "b": 1e9,
-    "billion": 1e9,
-    "t": 1e12,
-    "trillion": 1e12,
+_SCALE_MULTIPLIERS: dict[str, int] = {
+    "k": 10**3,
+    "thousand": 10**3,
+    "m": 10**6,
+    "million": 10**6,
+    "b": 10**9,
+    "billion": 10**9,
+    "t": 10**12,
+    "trillion": 10**12,
 }
 
 _UNIT_ALIASES: dict[str, str] = {
@@ -209,7 +210,6 @@ _UNIT_ALIASES: dict[str, str] = {
     "kib": "kib",
     "byte": "byte",
     "bytes": "byte",
-    "fps": "fps",
     "hz": "hz",
     "khz": "khz",
     "mhz": "mhz",
@@ -219,20 +219,6 @@ _UNIT_ALIASES: dict[str, str] = {
     "watts": "w",
     "bit": "bit",
     "bits": "bit",
-    "tokens/sec": "tokens/sec",
-    "tokens/s": "tokens/sec",
-    "tok/s": "tokens/sec",
-    "tok/sec": "tokens/sec",
-    "writes/sec": "writes/sec",
-    "reads/sec": "reads/sec",
-    "requests/sec": "requests/sec",
-    "ops/sec": "ops/sec",
-    "mb/s": "mb/s",
-    "gb/s": "gb/s",
-    "qps": "qps",
-    "rps": "rps",
-    "tps": "tps",
-    "iops": "iops",
     "day": "day",
     "days": "day",
     "week": "week",
@@ -243,25 +229,41 @@ _UNIT_ALIASES: dict[str, str] = {
     "years": "year",
 }
 
-_TIME_TO_SECONDS: dict[str, float] = {
-    "ns": 1e-9,
-    "us": 1e-6,
-    "ms": 1e-3,
-    "s": 1.0,
-    "sec": 1.0,
-    "secs": 1.0,
-    "second": 1.0,
-    "seconds": 1.0,
-    "min": 60.0,
-    "mins": 60.0,
-    "minute": 60.0,
-    "minutes": 60.0,
-    "hr": 3600.0,
-    "hrs": 3600.0,
-    "hour": 3600.0,
-    "hours": 3600.0,
+_TIME_TO_SECONDS: dict[str, int | Fraction] = {
+    "ns": Fraction(1, 10**9),
+    "us": Fraction(1, 10**6),
+    "ms": Fraction(1, 1000),
+    **dict.fromkeys(("s", "sec", "secs", "second", "seconds"), 1),
+    **dict.fromkeys(("min", "mins", "minute", "minutes"), 60),
+    **dict.fromkeys(("h", "hr", "hrs", "hour", "hours"), 3600),
 }
 
+_BYTES_PER_UNIT = {
+    "byte": 1,
+    **{unit: 1024**power for power, unit in enumerate(("kb", "mb", "gb", "tb"), 1)},
+    **{unit: 1024**power for power, unit in enumerate(("kib", "mib", "gib"), 1)},
+}
+
+_RATE_SHORTHANDS = {
+    "rps": ("request", "s"),
+    "rpm": ("request", "min"),
+    "qps": ("query", "s"),
+    "tps": ("transaction", "s"),
+    "fps": ("frame", "s"),
+    "iops": ("operation", "s"),
+}
+
+_RATE_NUMERATORS = {
+    "req": "request",
+    "reqs": "request",
+    "tok": "token",
+    "toks": "token",
+    "ops": "operation",
+    "queries": "query",
+    "bytes": "byte",
+}
+
+_UNIT_PATTERN = "|".join((*_UNIT_ALIASES, *_TIME_TO_SECONDS))
 _QUANTITY_RE = re.compile(
     r"(?<![A-Za-z0-9_])"
     r"(?P<sign>[+\-\u2212])?"
@@ -269,20 +271,11 @@ _QUANTITY_RE = re.compile(
     r"(?(currency)(?P<currency_sign>[+\-\u2212])?)"
     r"(?P<number>\d{1,3}(?:,\d{3})+|\d+)(?P<decimal>\.\d+)?"
     r"(?:"
-    r"(?P<attached_sep>[-]?)(?P<attached_unit>%|tokens/sec|tokens/s|tok/s|tok/sec|"
-    r"writes/sec|reads/sec|requests/sec|ops/sec|mb/s|gb/s|"
-    r"tb|gb|mb|kb|gib|mib|kib|bytes|byte|"
-    r"ms|us|ns|secs|sec|seconds|second|mins|min|minutes|minute|hrs|hr|hours|hour|"
-    r"days|day|weeks|week|months|month|years|year|"
-    r"fps|ghz|mhz|khz|hz|watts|watt|w|bits|bit|qps|rps|tps|iops|x|k|m|b|t|s)"
-    r"|"
-    r"\s+(?P<spaced_unit>%|percent|pct|tokens/sec|tokens/s|tok/s|tok/sec|"
-    r"writes/sec|reads/sec|requests/sec|ops/sec|mb/s|gb/s|"
-    r"thousand|million|billion|trillion|"
-    r"tb|gb|mb|kb|gib|mib|kib|bytes|byte|"
-    r"ms|us|ns|secs|sec|seconds|second|mins|min|minutes|minute|hrs|hr|hours|hour|"
-    r"days|day|weeks|week|months|month|years|year|"
-    r"fps|ghz|mhz|khz|hz|watts|watt|bits|bit|qps|rps|tps|iops|times|fold)"
+    r"(?:-?|\s+)(?:(?P<rate_num>[a-z]+)(?:\s*/\s*|\s+per\s+)"
+    r"(?P<rate_time>" + "|".join(_TIME_TO_SECONDS) + r")"
+    r"|(?P<rate_short>" + "|".join(_RATE_SHORTHANDS) + r"))"
+    r"|-?(?P<attached_unit>" + _UNIT_PATTERN + r"|k|m|b|t)"
+    r"|\s+(?P<spaced_unit>" + _UNIT_PATTERN + r"|thousand|million|billion|trillion)"
     r")?"
     r"(?![A-Za-z0-9_])",
     re.IGNORECASE,
@@ -526,13 +519,26 @@ _AUXILIARY_END = re.compile(
 )
 
 
+_ACTION_PREDICATE = re.compile(
+    _DIRECTION_VERB.pattern
+    + r"|\b(?:achiev|attain|complet|deliver|handl|maintain|measur|reach|run|serv|"
+    r"stor|sustain)(?:e|es|s|ed|d|ing)?\b",
+    re.IGNORECASE,
+)
+_SUBJECT_PREDICATE = re.compile(
+    _ACTION_PREDICATE.pattern + r"|\b(?:is|are|was|were|has|have|use|deploy|fuse)\b",
+    re.IGNORECASE,
+)
+_SUBJECT_MODIFIER = re.compile(r"\b(?:for|in|on|under|via|with)\b", re.IGNORECASE)
+
+
 def _grounding_clauses(text: str) -> list[str]:
     clauses: list[str] = []
     for sentence in _SENTENCE_BREAK.split(text):
         for segment in _CONTRAST_BREAK.split(sentence):
             left, *parts = _COORDINATION_BREAK.split(segment.strip())
             for right in parts:
-                predicate = _DIRECTION_VERB.search(right)
+                predicate = _ACTION_PREDICATE.search(right)
                 if predicate is None:
                     left += " and " + right
                     continue
@@ -540,7 +546,7 @@ def _grounding_clauses(text: str) -> list[str]:
                 prefix = _AUXILIARY_END.sub("", right[:predicate.start()]).strip()
                 if prefix:
                     # Preserve coordinated subjects before their first predicate.
-                    if not _DIRECTION_VERB.search(left) and (
+                    if not _ACTION_PREDICATE.search(left) and (
                         len(_extract_lexical_tokens(left)) <= 2 or _QUANTITY_RE.search(prefix)
                     ):
                         left += " and " + right
@@ -587,6 +593,29 @@ def _relationship_arguments(text: str, predicate: re.Match[str]) -> tuple[set[st
     if _PASSIVE_AUXILIARY.search(before) and _AGENT_PREFIX.match(after):
         return right, left
     return left, right
+
+
+_ENTITY_WORD = re.compile(r"\b[A-Z][A-Za-z0-9]+\b|\b[a-z]+[A-Z][A-Za-z0-9]*\b")
+
+
+def _required_entity_tokens(claim: str) -> set[str]:
+    text = _QUANTITY_RE.sub(" ", claim).lstrip()
+    entities = set()
+    for word in _ENTITY_WORD.finditer(text):
+        # Ordinary capitalization on the opening word does not identify a name.
+        if word.start() or not word[0].istitle():
+            entities.update(_quantified_tokens(word[0]))
+
+    predicate = _SUBJECT_PREDICATE.search(text)
+    if predicate:
+        subject = _SUBJECT_MODIFIER.split(text[:predicate.start()], maxsplit=1)[0]
+        entities.update(_quantified_tokens(_AUXILIARY_END.sub("", subject)))
+
+    entities.update(
+        f"{_stem_token(label.lower())} {letter.lower()}"
+        for label, letter in _LETTERED_ENTITY_RE.findall(text)
+    )
+    return entities
 
 
 def _matching_relationship(claim: str, evidence: str) -> bool:
@@ -669,7 +698,7 @@ def _has_reversed_associations(
     return False
 
 
-_Quantity = tuple[float, str]
+_Quantity = tuple[Fraction, str]
 _QuantityContext = tuple[_Quantity, set[str]]
 _QuantifiedClause = tuple[str, set[str], list[_QuantityContext]]
 
@@ -680,7 +709,7 @@ def _quantity_occurrences(text: str) -> list[tuple[re.Match[str], _Quantity]]:
         num_str = match.group("number").replace(",", "")
         dec_str = match.group("decimal") or ""
         try:
-            value = float(f"{num_str}{dec_str}")
+            value = Fraction(f"{num_str}{dec_str}")
         except ValueError:
             continue
 
@@ -692,7 +721,19 @@ def _quantity_occurrences(text: str) -> list[tuple[re.Match[str], _Quantity]]:
         raw_unit = (match.group("attached_unit") or match.group("spaced_unit") or "").lower()
 
         unit = ""
-        if raw_unit in _SCALE_MULTIPLIERS:
+        if match["rate_short"] or match["rate_num"]:
+            if match["rate_short"]:
+                numerator, denominator = _RATE_SHORTHANDS[match["rate_short"].lower()]
+            else:
+                raw_numerator = match["rate_num"].lower()
+                numerator = _RATE_NUMERATORS.get(raw_numerator, raw_numerator.removesuffix("s"))
+                denominator = match["rate_time"].lower()
+            value /= _TIME_TO_SECONDS[denominator]
+            unit = f"{numerator}/s"
+            if numerator in _BYTES_PER_UNIT:
+                value *= _BYTES_PER_UNIT[numerator]
+                unit = "byte/s"
+        elif raw_unit in _SCALE_MULTIPLIERS:
             value *= _SCALE_MULTIPLIERS[raw_unit]
             unit = "$" if currency else ""
         elif raw_unit in _TIME_TO_SECONDS:
@@ -700,6 +741,9 @@ def _quantity_occurrences(text: str) -> list[tuple[re.Match[str], _Quantity]]:
             unit = "s"
         elif raw_unit in _UNIT_ALIASES:
             unit = _UNIT_ALIASES[raw_unit]
+            if unit in _BYTES_PER_UNIT:
+                value *= _BYTES_PER_UNIT[unit]
+                unit = "byte"
         elif currency:
             unit = "$"
 
@@ -737,6 +781,10 @@ _QUANTITY_COORDINATOR = re.compile(r"\b(?:and|but|while|whereas)\b|[;,]")
 
 
 def _quantified_tokens(text: str) -> set[str]:
+    # Rates are compared as quantities, including their numerator dimensions.
+    text = _QUANTITY_RE.sub(
+        lambda match: " " if match["rate_num"] or match["rate_short"] else match[0], text
+    )
     tokens = {
         _QUANTIFIED_TOKEN_ALIASES.get(token, token)
         for token in _extract_lexical_tokens(text)
@@ -783,9 +831,11 @@ def _quantified_claim_supported(
 
         # Compare context before checking values, so a weaker match cannot
         # supply a quantity missing from the strongest entity/metric match.
+        entities = _required_entity_tokens(clause)
         matches = [
             (len(tokens & words), text, values)
             for text, words, values in evidence
+            if entities <= words
         ]
         best_overlap = max((overlap for overlap, _, _ in matches), default=0)
         required_overlap = 1.0 if len(tokens) <= 3 else _CLAIM_SUPPORT_MIN_OVERLAP
@@ -824,8 +874,7 @@ def _quantity_matches_context(
     best_overlap = max((overlap for overlap, _ in candidates), default=0)
     return any(
         overlap == best_overlap
-        and (value < 0) == (candidate < 0)
-        and math.isclose(value, candidate, rel_tol=1e-6, abs_tol=1e-9)
+        and value == candidate
         for overlap, candidate in candidates
     )
 
@@ -884,8 +933,10 @@ def _claim_clause_supported(clause: str, evidence: Sequence[_QuantifiedClause]) 
         return _quantified_claim_supported(clause, evidence)
 
     required_overlap = 1.0 if len(tokens) <= 3 else _CLAIM_SUPPORT_MIN_OVERLAP
+    entities = _required_entity_tokens(clause)
     return any(
         len(tokens & words) / len(tokens) >= required_overlap
+        and entities <= words
         and _matching_relationship(clause, text)
         for text, words, _ in evidence
     )

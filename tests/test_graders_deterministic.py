@@ -559,6 +559,56 @@ def test_claim_support_rejects_title_only_matches_and_negated_contradictions():
     ("evidence", "supported", "unsupported"),
     [
         (
+            "PostgreSQL achieves 500 QPS under sustained load.",
+            "PostgreSQL reaches 500 QPS under sustained load.",
+            "MongoDB reaches 500 QPS under sustained load.",
+        ),
+        (
+            "The distributed postgresql database achieves 500 QPS under sustained load.",
+            "The distributed postgresql database reaches 500 QPS under sustained load.",
+            "The distributed mongodb database reaches 500 QPS under sustained load.",
+        ),
+        (
+            "The server handles 20 requests per second.",
+            "The server handles 20 req/s.",
+            "The server handles 20 requests per minute.",
+        ),
+        (
+            "The server handles 20 requests per second.",
+            "The server handles 1200 rpm.",
+            "The server handles 1200 requests/hour.",
+        ),
+        (
+            "The server handles 1200 requests per minute.",
+            "The server handles 20 rps.",
+            "The server handles 1200 requests per hour.",
+        ),
+        (
+            "The server handles 1 rpm.",
+            "The server handles 60 requests/h.",
+            "The server handles 1 req/s.",
+        ),
+        (
+            "The server handles 20 rps.",
+            "The server handles 72000 requests/h.",
+            "The server handles 72000 queries/h.",
+        ),
+        (
+            "The buffer stores 100000000 bytes.",
+            "The buffer stores 100,000,000 bytes.",
+            "The buffer stores 100000001 bytes.",
+        ),
+        (
+            "The buffer stores 1 GB.",
+            "The buffer stores 1024 MB.",
+            "The buffer stores 1025 MB.",
+        ),
+        (
+            "The server's latency was 1.5 seconds.",
+            "The server's latency was 1500 ms.",
+            "The server's latency was 1501 ms.",
+        ),
+        (
             "Alpha reduces latency by 10% and increases throughput by 20%.",
             "Alpha cuts latency by 10 percent.",
             "Alpha cuts latency by 20 percent.",
@@ -614,6 +664,21 @@ def test_quantity_support_preserves_entity_and_metric(
 @pytest.mark.parametrize(
     ("evidence", "supported", "unsupported"),
     [
+        (
+            "The PostgreSQL database reduces request latency under sustained load.",
+            "The PostgreSQL database lowers request latency under sustained load.",
+            "The MongoDB database lowers request latency under sustained load.",
+        ),
+        (
+            "PostgreSQL maintains stable throughput and MongoDB reduces latency under load.",
+            "MongoDB reduces latency under load.",
+            "PostgreSQL reduces latency under load.",
+        ),
+        (
+            "PostgreSQL maintains stable throughput under sustained load.",
+            "PostgreSQL maintains stable throughput under load.",
+            "MongoDB maintains stable throughput under load.",
+        ),
         ("Caching increases latency.", "Caching raises latency.", "Caching reduces latency."),
         (
             "Caching improves throughput. Batching reduces latency.",
