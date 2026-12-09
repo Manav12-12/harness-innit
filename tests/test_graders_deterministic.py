@@ -553,3 +553,59 @@ def test_claim_support_rejects_title_only_matches_and_negated_contradictions():
     }
     score_contra, unsup_contra = grade_claim_support(contradicted_trace)
     assert score_contra == 0.0 and len(unsup_contra) == 1
+
+
+@pytest.mark.parametrize(
+    ("evidence", "supported", "unsupported"),
+    [
+        (
+            "Alpha reduces latency by 10% and increases throughput by 20%.",
+            "Alpha cuts latency by 10 percent.",
+            "Alpha cuts latency by 20 percent.",
+        ),
+        (
+            "Alpha reduces latency by 10%. Beta reduces latency by 20%.",
+            "Alpha cuts latency by 10 percent.",
+            "Alpha cuts latency by 20 percent.",
+        ),
+        (
+            "Alpha cuts latency by 10% and Beta cuts latency by 20%.",
+            "Alpha cuts latency by 10 percent.",
+            "Alpha cuts latency by 20 percent.",
+        ),
+        (
+            "The latency reduction for Alpha is 10 percent.",
+            "Alpha's latency reduction is 10%.",
+            "Beta's latency reduction is 10%.",
+        ),
+        (
+            "Model A serves 90 requests/sec. Model B serves 120 requests/sec.",
+            "Model A serves 90 requests/sec.",
+            "Model A serves 120 requests/sec.",
+        ),
+        (
+            "alpha completed 90 requests and beta completed 120 requests.",
+            "alpha completed 90 requests.",
+            "alpha completed 120 requests.",
+        ),
+        (
+            "Alpha measured a 10% latency reduction and a 20% throughput increase.",
+            "Alpha measured a 10 percent latency reduction.",
+            "Alpha measured a 20 percent latency reduction.",
+        ),
+        (
+            "Alpha's latency change was \u2212500 ms.",
+            "Alpha's latency change was -0.5 seconds.",
+            "Alpha's latency change was +0.5 seconds.",
+        ),
+    ],
+)
+def test_quantity_support_preserves_entity_and_metric(
+    evidence: str, supported: str, unsupported: str
+) -> None:
+    url = "https://bench.example.test/latency"
+    trace = {
+        "retrieved_evidence": [{"url": url, "text": evidence}],
+        "report": {"playbook_steps": [supported, unsupported], "cited_urls": [url]},
+    }
+    assert grade_claim_support(trace) == (0.5, [unsupported])
