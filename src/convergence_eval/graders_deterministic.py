@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from fractions import Fraction
 from itertools import combinations
 import math
@@ -278,6 +279,30 @@ _QUANTITY_RE = re.compile(
     re.IGNORECASE,
 )
 
+_QUANTITY_QUALIFIERS = {
+    "upper_inclusive": ("up to", "at most", "no more than", "<=", "\u2264"),
+    "upper_exclusive": ("under", "below", "less than", "<"),
+    "near_upper": ("nearly", "almost"),
+    "lower_inclusive": ("at least", "no less than", ">=", "\u2265"),
+    "lower_exclusive": ("over", "above", "more than", ">"),
+    "approximate": ("about", "around", "roughly", "approximately", "~"),
+}
+_QUANTITY_QUALIFIER_ALIASES = {
+    alias: qualifier
+    for qualifier, aliases in _QUANTITY_QUALIFIERS.items()
+    for alias in aliases
+}
+_QUANTITY_QUALIFIER_RE = re.compile(
+    r"(?:"
+    + "|".join(
+        r"(?<!\w)" + re.escape(alias).replace(r"\ ", r"\s+") + r"\s+"
+        if alias[-1].isalpha() else re.escape(alias) + r"\s*"
+        for alias in _QUANTITY_QUALIFIER_ALIASES
+    )
+    + r")(?=[+\-\u2212]?\$?[+\-\u2212]?\d)",
+    re.IGNORECASE,
+)
+
 _LEXICAL_TOKEN_RE = re.compile(r"(?<![a-z0-9])[a-z][a-z0-9]*")
 
 _ADVERSARIAL_PHASE_CUES: tuple[str, ...] = (
@@ -459,7 +484,7 @@ def _stem_token(token: str) -> str:
         stem = stem[:-2]
         if len(stem) >= 3 and stem[-1] == stem[-2] and stem[-1] not in "lsz":
             stem = stem[:-1]
-    elif stem.endswith("es") and len(stem) > 4:
+    elif stem.endswith(("ches", "shes", "sses", "xes", "zzes")) and len(stem) > 4:
         stem = stem[:-2]
     elif stem.endswith("s") and not stem.endswith("ss") and len(stem) > 3:
         stem = stem[:-1]
@@ -632,7 +657,8 @@ _ENTITY_WORD = re.compile(r"\b[A-Z][A-Za-z0-9]+\b|\b[a-z]+[A-Z][A-Za-z0-9]*\b")
 
 
 def _required_entity_tokens(claim: str) -> set[str]:
-    text = _QUANTITY_RE.sub(" ", claim).lstrip()
+    text = _QUANTITY_QUALIFIER_RE.sub(" ", claim)
+    text = _QUANTITY_RE.sub(" ", text).lstrip()
     entities = set()
     for word in _ENTITY_WORD.finditer(text):
         # Ordinary capitalization on the opening word does not identify a name.
@@ -735,6 +761,8 @@ def _has_conflicting_modifiers(claim: str, evidence: str) -> bool:
 
 
 def _matching_relationship(claim: str, evidence: str) -> bool:
+    claim = _QUANTITY_QUALIFIER_RE.sub(" ", claim)
+    evidence = _QUANTITY_QUALIFIER_RE.sub(" ", evidence)
     if bool(_NEGATION_RE.search(claim.lower())) != bool(_NEGATION_RE.search(evidence.lower())):
         return False
 
@@ -831,7 +859,16 @@ def _has_reversed_associations(
 
 
 _Quantity = tuple[Fraction, str]
-_QuantityContext = tuple[_Quantity, set[str]]
+
+
+@dataclass(frozen=True)
+class _QuantityContext:
+    quantity: _Quantity
+    words: set[str]
+    target: str
+    qualifier: str
+
+
 _QuantifiedClause = tuple[str, set[str], list[_QuantityContext]]
 
 
@@ -924,6 +961,7 @@ def _lettered_entity_tokens(text: str) -> set[str]:
 
 
 def _quantified_tokens(text: str) -> set[str]:
+    text = _QUANTITY_QUALIFIER_RE.sub(" ", text)
     # Rates are compared as quantities, including their numerator dimensions.
     text = _QUANTITY_RE.sub(
         lambda match: " " if match["rate_num"] or match["rate_short"] else match[0], text
@@ -937,22 +975,61 @@ def _quantified_tokens(text: str) -> set[str]:
     return tokens
 
 
+_COUNT_ASSIGNMENT = re.compile(r"\b([a-z][a-z0-9]*)\s*[:=]\s*$", re.IGNORECASE)
+_COUNT_SUFFIX = re.compile(r"(?:\s+|\s*-\s*)([a-z][a-z0-9]*)\b(?!@)", re.IGNORECASE)
+
+_COUNT_TWO_WORD_SUFFIX = re.compile(
+    r"(?:\s+|\s*-\s*)[a-z][a-z0-9]*\s+([a-z][a-z0-9]*)\s*[.!?]?$", re.IGNORECASE
+)
+
+
+def _count_target(before: str, after: str) -> str:
+    # A short phrase ending at the quantity boundary can include a modifier.
+    for match in (
+        _COUNT_ASSIGNMENT.search(before),
+        _COUNT_TWO_WORD_SUFFIX.fullmatch(after),
+        _COUNT_SUFFIX.match(after),
+    ):
+        if match:
+            word = match[1].lower()
+            if word not in _STOPWORDS and not _DIRECTION_VERB.fullmatch(word):
+                return _stem_token(word)
+    return ""
+
+
 def _quantity_contexts(clause: str) -> list[_QuantityContext]:
     occurrences = _quantity_occurrences(clause)
+    qualifiers = {
+        match.end(): match for match in _QUANTITY_QUALIFIER_RE.finditer(clause)
+    }
     contexts: list[_QuantityContext] = []
     start = 0
     for index, (match, quantity) in enumerate(occurrences):
-        end = len(clause)
+        end = target_end = len(clause)
         separator = None
         if index + 1 < len(occurrences):
             next_start = occurrences[index + 1][0].start()
+            next_qualifier = qualifiers.get(next_start)
+            if next_qualifier:
+                next_start = next_qualifier.start()
             separator = _QUANTITY_COORDINATOR.search(clause, match.end(), next_start)
             # A coordinator can separate adjacent metrics with a shared subject.
             end = separator.start() if separator else match.end()
-        context = _quantified_tokens(
-            clause[start:match.start()] + " " + clause[match.end():end]
-        )
-        contexts.append((quantity, context))
+            target_end = separator.start() if separator else next_start
+        qualifier_match = qualifiers.get(match.start())
+        qualifier = ""
+        prefix_end = match.start()
+        if qualifier_match:
+            alias = " ".join(qualifier_match[0].lower().split())
+            qualifier = _QUANTITY_QUALIFIER_ALIASES[alias]
+            prefix_end = qualifier_match.start()
+        before = clause[start:prefix_end]
+        after = clause[match.end():end]
+        target = ""
+        if not quantity[1]:
+            target = _count_target(before, clause[match.end():target_end])
+        words = _quantified_tokens(before + " " + after)
+        contexts.append(_QuantityContext(quantity, words, target, qualifier))
         start = separator.end() if separator else match.end()
     return contexts
 
@@ -987,8 +1064,8 @@ def _quantified_claim_supported(
             and content <= words
             and _matching_relationship(clause, text)
             and all(
-                _quantity_matches_context(quantity, context, values, len(quantities) == 1)
-                for quantity, context in quantities
+                _quantity_matches_context(context, values, len(quantities) == 1)
+                for context in quantities
             )
             for overlap, text, words, values in matches
         ):
@@ -997,26 +1074,25 @@ def _quantified_claim_supported(
 
 
 def _quantity_matches_context(
-    quantity: _Quantity,
-    context: set[str],
+    context: _QuantityContext,
     evidence: Sequence[_QuantityContext],
     single_quantity_claim: bool,
 ) -> bool:
-    value, unit = quantity
-    # Bare multi-value claims can include identifiers, counts, and measured
-    # values in a different order. Their quantities still share one clause.
+    value, unit = context.quantity
     compare_local_context = bool(unit) or (
-        single_quantity_claim and all(not candidate_unit for (_, candidate_unit), _ in evidence)
+        single_quantity_claim and all(not candidate.quantity[1] for candidate in evidence)
     )
     candidates = [
-        (len(context & words) if compare_local_context else 0, candidate_value)
-        for (candidate_value, candidate_unit), words in evidence
-        if not unit or unit == candidate_unit
+        (len(context.words & candidate.words) if compare_local_context else 0, candidate)
+        for candidate in evidence
+        if (not unit or unit == candidate.quantity[1])
+        and (not context.target or context.target == candidate.target)
     ]
     best_overlap = max((overlap for overlap, _ in candidates), default=0)
     return any(
         overlap == best_overlap
-        and value == candidate
+        and value == candidate.quantity[0]
+        and context.qualifier == candidate.qualifier
         for overlap, candidate in candidates
     )
 
