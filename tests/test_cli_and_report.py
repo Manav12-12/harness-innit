@@ -633,6 +633,16 @@ def test_gate_rejects_fractional_and_infinite_trials_per_case_with_exit_2(tmp_pa
     ("evidence", "supported", "unsupported"),
     [
         (
+            "Caching increases latency.",
+            "Caching raises latency.",
+            "Caching reduces latency.",
+        ),
+        (
+            "Caching improves throughput. Batching reduces latency.",
+            "Batching lowers latency.",
+            "Caching reduces latency.",
+        ),
+        (
             "Alpha serves 90 requests/sec, while Beta serves 120 requests/sec.",
             "Alpha serves 90 requests/sec.",
             "Alpha serves 120 requests/sec.",
