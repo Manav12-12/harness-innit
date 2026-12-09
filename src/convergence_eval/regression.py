@@ -48,9 +48,10 @@ def load_suite_result(path: Path | str) -> SuiteResult:
     if not file_path.is_file():
         raise SuiteSchemaError(f"Suite result file not found: {file_path}")
 
+    payload = file_path.read_text(encoding="utf-8")
     try:
-        raw = json.loads(file_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+        raw = json.loads(payload)
+    except ValueError as exc:
         raise SuiteSchemaError(f"Invalid JSON in suite result {file_path}: {exc}") from exc
 
     if not isinstance(raw, Mapping):

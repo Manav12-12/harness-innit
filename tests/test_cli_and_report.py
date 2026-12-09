@@ -700,6 +700,7 @@ def test_cli_replay_claim_support_binds_entities_and_properties(
         (("cases", 0, "trials", 0, "passed"), "false", "a boolean"),
         (("cases", 0, "trials", 0, "deterministic", "unsupported_claims"), "claim", "a list"),
         (("cases", 0, "avg_quality"), float("nan"), "a finite number"),
+        (("cases", 0, "avg_quality"), 10**400, "a finite number"),
         (("pair_results",), [], "an object"),
         (("pair_results", "pair"), None, "an object"),
         (("pair_results", "pair", "case_ids"), 3, "a list"),
@@ -739,3 +740,57 @@ def test_gate_subprocess_rejects_malformed_nested_suite_fields(
     assert "Traceback" not in proc.stderr
     assert str(candidate) in proc.stderr
     assert f"{display_path} must be {expected_type}" in proc.stderr
+
+
+_GATE_CASES = [{"case_id": "c", "category": "core"}]
+
+
+@pytest.mark.parametrize(
+    ("candidate_fields", "expected_exit", "expected_error"),
+    [
+        ({"cases": _GATE_CASES, "case_count": 2}, EXIT_INVALID_INPUT, "case_count must match"),
+        ({"cases": _GATE_CASES, "case_count": 0}, EXIT_INVALID_INPUT, "case_count must match"),
+        ({"cases": [], "case_count": 1}, EXIT_INVALID_INPUT, "case_count must match"),
+        ({"case_count": "oversized integer"}, EXIT_INVALID_INPUT, "Invalid JSON"),
+        ({"case_count": 1}, EXIT_PASS, ""),
+        ({"cases": _GATE_CASES}, EXIT_PASS, ""),
+    ],
+    ids=["count-too-high", "count-zero", "empty-list", "integer-digit-limit",
+         "legacy-summary", "inferred-count"],
+)
+def test_gate_subprocess_validates_suite_case_count(
+    tmp_path: Path, candidate_fields: dict[str, object], expected_exit: int, expected_error: str
+) -> None:
+    suite = {
+        "config_name": "config",
+        "dataset_version": "v1",
+        "trials_per_case": 1,
+        "avg_citation_faithfulness": 1.0,
+    }
+    baseline = tmp_path / "baseline.json"
+    baseline_fields = {"cases": _GATE_CASES} if candidate_fields.get("cases") else {"case_count": 1}
+    baseline.write_text(json.dumps(suite | baseline_fields), encoding="utf-8")
+    candidate = tmp_path / "candidate.json"
+    candidate.write_text(
+        json.dumps(suite | candidate_fields).replace('"oversized integer"', "1" * 5000),
+        encoding="utf-8",
+    )
+
+    script = Path(sys.executable).with_name("conv-eval")
+    command = [str(script)] if script.is_file() else [sys.executable, "-m", "convergence_eval.cli"]
+    proc = subprocess.run(
+        [*command, "gate", "--baseline", str(baseline), "--candidate", str(candidate)],
+        env={
+            **os.environ,
+            "PYTHONPATH": str(WORKSPACE_ROOT / "src"),
+            "PYTHONINTMAXSTRDIGITS": "4300",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == expected_exit, proc.stderr
+    assert "Traceback" not in proc.stderr
+    if expected_error:
+        assert str(candidate) in proc.stderr
+        assert expected_error in proc.stderr
