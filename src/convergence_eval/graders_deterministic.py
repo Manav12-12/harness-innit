@@ -445,6 +445,8 @@ def grade_citations(trace_dict: Mapping[str, Any]) -> tuple[float, list[str]]:
 
 
 def _stem_token(token: str) -> str:
+    if token in {"simultaneous", "simultaneously"}:
+        return "concurrent"
     if len(token) <= 3:
         return token
     stem = token
@@ -521,7 +523,7 @@ _AUXILIARY_END = re.compile(
 
 _ACTION_PREDICATE = re.compile(
     _DIRECTION_VERB.pattern
-    + r"|\b(?:achiev|attain|complet|deliver|handl|maintain|measur|reach|run|serv|"
+    + r"|\b(?:achiev|attain|complet|compress|deliver|encrypt|handl|maintain|measur|reach|run|serv|"
     r"stor|sustain)(?:e|es|s|ed|d|ing)?\b",
     re.IGNORECASE,
 )
@@ -864,6 +866,7 @@ _QUANTIFIED_TOKEN_ALIASES = {
     "achiev": "reach",
     "attain": "reach",
     "cut": "reduc",
+    "fus": "fuse",
 }
 _LETTERED_ENTITY_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9]+)\s+([A-Z])\b")
 _QUANTITY_COORDINATOR = re.compile(r"\b(?:and|but|while|whereas)\b|[;,]")
@@ -922,22 +925,24 @@ def _quantified_claim_supported(
         # supply a quantity missing from the strongest entity/metric match.
         entities = _required_entity_tokens(clause)
         matches = [
-            (len(tokens & words), text, values)
+            (len(tokens & words), text, words, values)
             for text, words, values in evidence
             if entities <= words
         ]
-        best_overlap = max((overlap for overlap, _, _ in matches), default=0)
+        best_overlap = max((overlap for overlap, _, _, _ in matches), default=0)
         required_overlap = 1.0 if len(tokens) <= 3 else _CLAIM_SUPPORT_MIN_OVERLAP
         if best_overlap / len(tokens) < required_overlap:
             return False
+        content = _content_tokens(clause)
         if not any(
             overlap == best_overlap
+            and content <= words
             and _matching_relationship(clause, text)
             and all(
                 _quantity_matches_context(quantity, context, values, len(quantities) == 1)
                 for quantity, context in quantities
             )
-            for overlap, text, values in matches
+            for overlap, text, words, values in matches
         ):
             return False
     return True
@@ -1002,6 +1007,51 @@ def _extract_report_claims(trace_dict: Mapping[str, Any]) -> list[str]:
     return claims
 
 
+_CONTENT_FILLER = re.compile(
+    r"^deploy\s+|\bcan run (?=concurrently\b|simultaneously\b)"
+    r"|\b(?:never|simply)\b|\bto reach (?=[+-]?\d)",
+    re.IGNORECASE,
+)
+
+
+def _content_tokens(text: str) -> set[str]:
+    # Negation is checked independently by _matching_relationship.
+    return _quantified_tokens(_CONTENT_FILLER.sub(" ", text))
+
+
+def _qualitative_content_matches(
+    claim: str, tokens: set[str], evidence: str, evidence_tokens: set[str]
+) -> bool:
+    missing = tokens - evidence_tokens
+    if not missing:
+        return True
+    if missing != {_stem_token("multiple")}:
+        return False
+
+    # Concurrency implies multiplicity for the participants it modifies.
+    targets = {target for modifier, target in _modified_targets(evidence) if modifier == "concurrent"}
+    multiple = {target for modifier, target in _modified_targets(claim) if modifier == "multiple"}
+    return bool(multiple) and multiple <= targets
+
+
+def _evidence_clauses(passage: str) -> list[str]:
+    clauses = _grounding_clauses(passage)
+    combined = []
+    for first, second in zip(clauses, clauses[1:]):
+        # Resolve adjacent statements such as "X allows readers. It allows a writer."
+        # Keep the original clauses available for claims about either object alone.
+        predicate = _DIRECTION_VERB.search(first)
+        continuation = re.match(r"it\s+(\w+)\s+(.+)", second, flags=re.IGNORECASE)
+        if (
+            predicate
+            and continuation
+            and _DIRECTION_ALIASES[predicate[0].lower()] == "enabl"
+            and _DIRECTION_ALIASES.get(continuation[1].lower()) == "enabl"
+        ):
+            combined.append(f"{first.rstrip('.!?')} and {continuation[2]}")
+    return clauses + combined
+
+
 def _claim_clause_supported(clause: str, evidence: Sequence[_QuantifiedClause]) -> bool:
     tokens = _quantified_tokens(clause)
     if not tokens:
@@ -1021,11 +1071,9 @@ def _claim_clause_supported(clause: str, evidence: Sequence[_QuantifiedClause]) 
     if _QUANTITY_RE.search(clause):
         return _quantified_claim_supported(clause, evidence)
 
-    required_overlap = 1.0 if len(tokens) <= 3 else _CLAIM_SUPPORT_MIN_OVERLAP
-    entities = _required_entity_tokens(clause)
-    return any(
-        len(tokens & words) / len(tokens) >= required_overlap
-        and entities <= words
+    tokens = _content_tokens(clause)
+    return bool(tokens) and any(
+        _qualitative_content_matches(clause, tokens, text, words)
         and _matching_relationship(clause, text)
         for text, words, _ in evidence
     )
@@ -1071,7 +1119,7 @@ def grade_claim_support(trace_dict: Mapping[str, Any]) -> tuple[float, list[str]
     evidence = [
         (clause, _quantified_tokens(clause), _quantity_contexts(clause))
         for passage in cited_passages
-        for segment in _grounding_clauses(passage)
+        for segment in _evidence_clauses(passage)
         for clause in _quantified_clauses(segment)
     ]
 

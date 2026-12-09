@@ -831,3 +831,43 @@ def test_claim_support_rejects_conflicting_modifiers(
         "report": {"playbook_steps": [supported, unsupported], "cited_urls": [url]},
     }
     assert grade_claim_support(trace) == (0.5, [unsupported])
+
+
+@pytest.mark.parametrize(
+    ("grounded", "substituted"),
+    [
+        ("concurrent readers", "concurrent writers"),
+        ("concurrent reads", "concurrent writes"),
+        ("the primary server connection", "the primary client connection"),
+        ("the dedicated CPU backend", "the dedicated GPU backend"),
+        ("local memory storage", "local disk storage"),
+        ("automatic input validation", "automatic output validation"),
+        ("private network access", "public network access"),
+        ("automatic checkpoint compression", "automatic checkpoint encryption"),
+        ("automatic checkpoint compression", "automatic journal compression"),
+        ("100 concurrent readers", "100 concurrent writers"),
+    ],
+)
+def test_claim_support_rejects_ungrounded_object_terms(grounded: str, substituted: str) -> None:
+    url = "https://bench.example.test/wal"
+    paraphrase = grounded.replace("concurrent", "simultaneous")
+    supported = f"SQLite WAL mode also permits {paraphrase}."
+    unsupported = f"SQLite WAL mode allows {substituted}."
+    trace = {
+        "retrieved_evidence": [{"url": url, "text": f"SQLite WAL mode allows {grounded}."}],
+        "report": {"playbook_steps": [supported, unsupported], "cited_urls": [url]},
+    }
+    assert grade_claim_support(trace) == (0.5, [unsupported])
+
+
+def test_claim_support_requires_object_in_the_matching_statement() -> None:
+    url = "https://bench.example.test/wal"
+    claim = "SQLite WAL mode allows concurrent writers."
+    trace = {
+        "retrieved_evidence": [{
+            "url": url,
+            "text": "SQLite WAL mode allows concurrent readers. Writers queue for the lock.",
+        }],
+        "report": {"playbook_steps": [claim], "cited_urls": [url]},
+    }
+    assert grade_claim_support(trace) == (0.0, [claim])
