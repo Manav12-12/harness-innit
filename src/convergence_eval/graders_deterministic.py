@@ -618,8 +618,97 @@ def _required_entity_tokens(claim: str) -> set[str]:
     return entities
 
 
+# Compare opposing values within each dimension. For example, local storage
+# can still be persistent, and multiple writers can take turns sequentially.
+_MODIFIER_OPPOSITIONS = (
+    ("single one sole only exclusive", "multiple many several multi concurrent parallel unlimited all every any"),
+    ("limited", "unlimited all every any"),
+    ("serialized sequential single-threaded", "concurrent parallel multi-threaded"),
+    ("single-threaded", "multi multiple many several unlimited all every any"),
+    ("synchronous", "asynchronous"),
+    ("read-only", "read-write"),
+    ("local", "distributed remote"),
+    ("in-memory", "persistent"),
+    ("static", "dynamic"),
+    ("stateless", "stateful"),
+    ("optional", "required mandatory"),
+)
+_OPPOSING_MODIFIERS: dict[str, set[str]] = {}
+for _left, _right in _MODIFIER_OPPOSITIONS:
+    for _modifier in _left.split():
+        _OPPOSING_MODIFIERS.setdefault(_modifier, set()).update(_right.split())
+    for _modifier in _right.split():
+        _OPPOSING_MODIFIERS.setdefault(_modifier, set()).update(_left.split())
+
+_MODIFIER_FORMS = sorted(_OPPOSING_MODIFIERS, key=lambda word: (-len(word), word))
+_MODIFIER_RE = re.compile(
+    r"\b(?:" + "|".join(_MODIFIER_FORMS) + r")\b"
+)
+_NONRESTRICTIVE_ONLY = re.compile(r"\bnot\s+$")
+_TARGET_WORD = re.compile(r"\s*([a-z][a-z0-9]*(?:-[a-z0-9]+)*)")
+_PREDICATIVE_TARGET = re.compile(
+    r"\b([a-z][a-z0-9-]*)\s+(?:is|are|was|were)\s+$"
+)
+
+
+def _modified_targets(text: str) -> list[tuple[str, tuple[str, ...]]]:
+    text = text.lower()
+    targets: list[tuple[str, tuple[str, ...]]] = []
+    for modifier in _MODIFIER_RE.finditer(text):
+        if modifier[0] == "only" and _NONRESTRICTIVE_ONLY.search(text, 0, modifier.start()):
+            continue
+        # In "storage is persistent", the target precedes the modifier.
+        subject = _PREDICATIVE_TARGET.search(text, 0, modifier.start())
+        if subject:
+            targets.append((modifier[0], (_stem_token(subject[1]),)))
+            continue
+
+        # Read "only a single writer" and "multi-writer" as modifiers of
+        # the same target. Stop at punctuation, connectors, and predicates.
+        end = modifier.end()
+        if modifier[0] == "multi" and text[end:end + 1] == "-":
+            attached = _TARGET_WORD.match(text, end + 1)
+            if attached:
+                targets.append((modifier[0], (_stem_token(attached[1]),)))
+            continue
+        words = []
+        while word := _TARGET_WORD.match(text, end):
+            end = word.end()
+            if word[1] in _OPPOSING_MODIFIERS or word[1] in {"a", "an", "the"}:
+                if not words:
+                    continue
+                break
+            if word[1] in _STOPWORDS or (
+                (words or modifier[0] == "only") and _SUBJECT_PREDICATE.fullmatch(word[1])
+            ):
+                break
+            words.append(_stem_token(word[1]))
+        if words:
+            targets.append((modifier[0], tuple(words)))
+    return targets
+
+
+def _has_conflicting_modifiers(claim: str, evidence: str) -> bool:
+    claim_targets = _modified_targets(claim)
+    if not claim_targets:
+        return False
+    for evidence_modifier, evidence_target in _modified_targets(evidence):
+        for claim_modifier, claim_target in claim_targets:
+            # Allow an unqualified head noun to match a longer noun phrase.
+            length = min(len(claim_target), len(evidence_target))
+            if (
+                evidence_modifier in _OPPOSING_MODIFIERS[claim_modifier]
+                and claim_target[-length:] == evidence_target[-length:]
+            ):
+                return True
+    return False
+
+
 def _matching_relationship(claim: str, evidence: str) -> bool:
     if bool(_NEGATION_RE.search(claim.lower())) != bool(_NEGATION_RE.search(evidence.lower())):
+        return False
+
+    if _has_conflicting_modifiers(claim, evidence):
         return False
 
     for predicate in _DIRECTION_WORD.finditer(claim):

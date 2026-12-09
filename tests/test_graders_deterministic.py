@@ -777,3 +777,57 @@ def test_claim_support_requires_coherent_relationship(
         "report": {"playbook_steps": [supported, unsupported], "cited_urls": [url]},
     }
     assert grade_claim_support(trace) == (0.5, [unsupported])
+
+
+@pytest.mark.parametrize(
+    ("claim", "supported"),
+    [
+        ("SQLite WAL mode enables concurrent readers and multiple writers", False),
+        ("SQLite WAL mode enables concurrent readers and a single writer", True),
+        ("SQLite WAL mode enables concurrent readers and one writer", True),
+        ("SQLite WAL mode enables concurrent readers and many writers", False),
+        ("SQLite WAL mode enables multiple readers and one writer", True),
+    ],
+)
+def test_claim_support_binds_writer_cardinality(claim: str, supported: bool) -> None:
+    url = "https://bench.example.test/wal"
+    trace = {
+        "retrieved_evidence": [{
+            "url": url,
+            "text": "SQLite WAL mode enables concurrent readers and a single writer.",
+        }],
+        "report": {"playbook_steps": [claim], "cited_urls": [url]},
+    }
+    assert grade_claim_support(trace) == ((1.0, []) if supported else (0.0, [claim]))
+
+
+@pytest.mark.parametrize(
+    ("evidence", "contradiction"),
+    [
+        ("supports only one writer", "supports all writers"),
+        ("supports a single background writer", "supports several background writers"),
+        ("supports a single writer", "supports multi-writer access"),
+        ("supports limited writers", "supports any writers"),
+        ("supports serialized writes", "supports parallel writes"),
+        ("supports synchronous replication", "supports asynchronous replication"),
+        ("supports read-only transactions", "supports read-write transactions"),
+        ("supports local storage", "supports remote storage"),
+        ("supports in-memory storage", "supports persistent storage"),
+        ("supports static configuration", "supports dynamic configuration"),
+        ("supports stateless workers", "supports stateful workers"),
+        ("supports optional authentication", "supports mandatory authentication"),
+        ("replication is synchronous", "replication is asynchronous"),
+    ],
+)
+def test_claim_support_rejects_conflicting_modifiers(
+    evidence: str, contradiction: str
+) -> None:
+    url = "https://bench.example.test/database"
+    prefix = "The default database engine configuration"
+    supported = f"{prefix} {evidence}"
+    unsupported = f"{prefix} {contradiction}"
+    trace = {
+        "retrieved_evidence": [{"url": url, "text": supported + "."}],
+        "report": {"playbook_steps": [supported, unsupported], "cited_urls": [url]},
+    }
+    assert grade_claim_support(trace) == (0.5, [unsupported])
