@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from itertools import combinations
 import math
 import re
 from typing import Any
@@ -489,8 +490,52 @@ def _extract_lexical_tokens(text: str) -> set[str]:
             continue
         if raw in _STOPWORDS or raw in _QUANTITY_UNIT_WORDS:
             continue
-        tokens.add(_stem_token(raw))
+        tokens.add(_stem_token("single" if raw == "one" else raw))
     return tokens
+
+
+_ASSOCIATION_BREAK = re.compile(
+    r"(?<=[.!?])\s+|[;\n]+|\b(?:and|but|while|whereas|alongside|with)\b",
+    re.IGNORECASE,
+)
+
+
+def _association_groups(text: str) -> list[set[str]]:
+    return [
+        tokens
+        for part in _ASSOCIATION_BREAK.split(text)
+        if (tokens := _extract_lexical_tokens(part))
+    ]
+
+
+def _has_reversed_associations(
+    claim: str, evidence: Sequence[list[set[str]]]
+) -> bool:
+    claim_groups = _association_groups(claim)
+    for first, second in combinations(claim_groups, 2):
+        first_only, second_only = first - second, second - first
+        for passage in evidence:
+            for left, right in combinations(passage, 2):
+                # Discard shared context and compare only terms present on
+                # both sides. A swap puts terms from each claim group into
+                # both evidence groups.
+                left_only, right_only = left - right, right - left
+                if not (
+                    first_only & left_only
+                    and first_only & right_only
+                    and second_only & left_only
+                    and second_only & right_only
+                ):
+                    continue
+                first_terms = first_only & (left_only | right_only)
+                second_terms = second_only & (left_only | right_only)
+                if not any(
+                    any(first_terms <= group for group in groups)
+                    and any(second_terms <= group for group in groups)
+                    for groups in evidence
+                ):
+                    return True
+    return False
 
 
 _Quantity = tuple[float, str]
@@ -723,6 +768,7 @@ def grade_claim_support(trace_dict: Mapping[str, Any]) -> tuple[float, list[str]
     corpus_text = "\n".join(cited_passages)
     corpus_lower = corpus_text.lower()
     corpus_tokens = _extract_lexical_tokens(corpus_text)
+    association_evidence = [_association_groups(passage) for passage in cited_passages]
     passage_sentences = [
         seg.strip()
         for passage in cited_passages
@@ -770,7 +816,11 @@ def grade_claim_support(trace_dict: Mapping[str, Any]) -> tuple[float, list[str]
                 unsupported.append(claim)
                 continue
 
-        # 4. Polarity check: reject claims contradicted by the best-matching retrieved sentence.
+        if _has_reversed_associations(claim, association_evidence):
+            unsupported.append(claim)
+            continue
+
+        # Polarity check: reject claims contradicted by the best-matching retrieved sentence.
         claim_negated = bool(negation_re.search(claim_lower))
         if passage_sentences:
             best_sentence = max(
