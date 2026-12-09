@@ -637,9 +637,29 @@ def test_gate_rejects_fractional_and_infinite_trials_per_case_with_exit_2(tmp_pa
             "Alpha's revenue change was 5%.",
             "Alpha's revenue change was -5%.",
         ),
+        (
+            "SQLite WAL mode enables concurrent readers and a single writer.",
+            "SQLite WAL mode enables a single writer and concurrent readers.",
+            "SQLite WAL mode enables a single reader and concurrent writers.",
+        ),
+        (
+            "SQLite WAL mode enables concurrent readers and a single writer.",
+            "With WAL, multiple readers can run concurrently alongside one writer.",
+            "With WAL, multiple writers can run concurrently alongside one reader.",
+        ),
+        (
+            "SQLite WAL mode allows concurrent readers. It allows a single writer.",
+            "SQLite WAL mode allows concurrent readers with a single writer.",
+            "SQLite WAL mode allows concurrent writers with a single reader.",
+        ),
+        (
+            "Alpha encrypts traffic while Beta compresses traffic.",
+            "Beta compresses traffic and Alpha encrypts traffic.",
+            "Alpha compresses traffic and Beta encrypts traffic.",
+        ),
     ],
 )
-def test_cli_replay_claim_support_binds_quantities(
+def test_cli_replay_claim_support_binds_entities_and_properties(
     tmp_path: Path, evidence: str, supported: str, unsupported: str
 ) -> None:
     ds = load_dataset(DEFAULT_DATASET_PATH)
