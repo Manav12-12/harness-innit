@@ -483,6 +483,137 @@ def _stem_token(token: str) -> str:
     return stem
 
 
+# Keep direction families distinct: raising a metric is not necessarily improving it.
+_DIRECTION_FORMS = {
+    "reduc": "reduce reduces reduced reducing reduction lower lowers lowered lowering decrease decreases decreased decreasing cut cuts cutting",
+    "increas": "increase increases increased increasing raise raises raised raising higher",
+    "improv": "improve improves improved improving improvement boost boosts boosted boosting enhance enhances enhanced enhancing",
+    "worsen": "worsen worsens worsened worsening degrade degrades degraded degrading degradation",
+    "fast": "faster",
+    "slow": "slower",
+    "enabl": "enable enables enabled enabling allow allows allowed allowing permit permits permitted permitting",
+    "disabl": "disable disables disabled disabling",
+    "support": "support supports supported supporting",
+    "break": "break breaks breaking broke broken",
+}
+_DIRECTION_ALIASES = {
+    form: direction for direction, forms in _DIRECTION_FORMS.items() for form in forms.split()
+}
+_NEGATION_RE = re.compile(
+    r"\b(?:not(?!\s+only\b)|no|never|cannot|can['’]t|won['’]t|doesn['’]t|don['’]t|"
+    r"isn['’]t|aren['’]t|didn['’]t|wasn['’]t|weren['’]t|fails?\s+to|unsupported|without|avoid)\b"
+)
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|[;\n]+")
+_DIRECTION_GERUNDS = "|".join(form for form in _DIRECTION_ALIASES if form.endswith("ing"))
+_CONTRAST_BREAK = re.compile(
+    r",?\s+\b(?:(?:but|whereas|because|although)\s+|while\s+(?!(?:"
+    + _DIRECTION_GERUNDS + r")\b))",
+    re.IGNORECASE,
+)
+_COORDINATION_BREAK = re.compile(r",?\s+\band\s+", re.IGNORECASE)
+_DIRECTION_VERB = re.compile(
+    r"\b(?:" + "|".join(
+        sorted(_DIRECTION_ALIASES.keys() - {
+            "reduction", "improvement", "degradation", "higher", "faster", "slower",
+        })
+    ) + r")\b",
+    re.IGNORECASE,
+)
+_AUXILIARY_END = re.compile(
+    r"\b(?:does|do|did|can|could|will|would|may|might|must|should|never)"
+    r"(?:\s+not|n['’]t)?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _grounding_clauses(text: str) -> list[str]:
+    clauses: list[str] = []
+    for sentence in _SENTENCE_BREAK.split(text):
+        for segment in _CONTRAST_BREAK.split(sentence):
+            left, *parts = _COORDINATION_BREAK.split(segment.strip())
+            for right in parts:
+                predicate = _DIRECTION_VERB.search(right)
+                if predicate is None:
+                    left += " and " + right
+                    continue
+
+                prefix = _AUXILIARY_END.sub("", right[:predicate.start()]).strip()
+                if prefix:
+                    # Preserve coordinated subjects before their first predicate.
+                    if not _DIRECTION_VERB.search(left) and (
+                        len(_extract_lexical_tokens(left)) <= 2 or _QUANTITY_RE.search(prefix)
+                    ):
+                        left += " and " + right
+                    else:
+                        clauses.append(left)
+                        left = right
+                    continue
+
+                left_predicate = _DIRECTION_VERB.search(left)
+                if left_predicate is None:
+                    left += " and " + right
+                    continue
+
+                subject = _AUXILIARY_END.sub("", left[:left_predicate.start()]).strip()
+                clauses.append(left)
+                left = f"{subject} {right}".strip()
+            if left:
+                clauses.append(left)
+    return clauses
+
+
+_DIRECTION_WORD = re.compile(
+    r"\b(?:" + "|".join(_DIRECTION_ALIASES) + r")\b", re.IGNORECASE
+)
+_PASSIVE_AUXILIARY = re.compile(
+    r"\b(?:am|is|are|was|were|be|been|being)(?:\s+not)?\s*$", re.IGNORECASE
+)
+_AGENT_PREFIX = re.compile(r"\s+by\s+(?=[a-z])", re.IGNORECASE)
+
+
+_NEXT_PREDICATE = re.compile(
+    r"(?:,|\b(?:and|while)\b)\s+(?=" + _DIRECTION_VERB.pattern + r")",
+    re.IGNORECASE,
+)
+
+
+def _relationship_arguments(text: str, predicate: re.Match[str]) -> tuple[set[str], set[str]]:
+    before = text[:predicate.start()]
+    after = text[predicate.end():]
+    boundary = _NEXT_PREDICATE.search(after)
+    if boundary:
+        after = after[:boundary.start()]
+    left, right = _extract_lexical_tokens(before), _extract_lexical_tokens(after)
+    if _PASSIVE_AUXILIARY.search(before) and _AGENT_PREFIX.match(after):
+        return right, left
+    return left, right
+
+
+def _matching_relationship(claim: str, evidence: str) -> bool:
+    if bool(_NEGATION_RE.search(claim.lower())) != bool(_NEGATION_RE.search(evidence.lower())):
+        return False
+
+    for predicate in _DIRECTION_WORD.finditer(claim):
+        direction = _DIRECTION_ALIASES[predicate[0].lower()]
+        subject, tail = _relationship_arguments(claim, predicate)
+        for candidate in _DIRECTION_WORD.finditer(evidence):
+            if _DIRECTION_ALIASES[candidate[0].lower()] != direction:
+                continue
+            candidate_subject, candidate_tail = _relationship_arguments(evidence, candidate)
+            if subject and candidate_subject and not subject & candidate_subject:
+                continue
+            if tail and candidate_tail and not tail & candidate_tail:
+                continue
+            if (subject - candidate_subject) & candidate_tail and (
+                (candidate_subject - subject) & tail
+            ):
+                continue
+            break
+        else:
+            return False
+    return True
+
+
 def _extract_lexical_tokens(text: str) -> set[str]:
     tokens: set[str] = set()
     for raw in _LEXICAL_TOKEN_RE.findall(text.lower()):
@@ -490,7 +621,7 @@ def _extract_lexical_tokens(text: str) -> set[str]:
             continue
         if raw in _STOPWORDS or raw in _QUANTITY_UNIT_WORDS:
             continue
-        tokens.add(_stem_token("single" if raw == "one" else raw))
+        tokens.add(_DIRECTION_ALIASES.get(raw) or _stem_token("single" if raw == "one" else raw))
     return tokens
 
 
@@ -540,7 +671,7 @@ def _has_reversed_associations(
 
 _Quantity = tuple[float, str]
 _QuantityContext = tuple[_Quantity, set[str]]
-_QuantifiedClause = tuple[set[str], list[_QuantityContext]]
+_QuantifiedClause = tuple[str, set[str], list[_QuantityContext]]
 
 
 def _quantity_occurrences(text: str) -> list[tuple[re.Match[str], _Quantity]]:
@@ -652,18 +783,22 @@ def _quantified_claim_supported(
 
         # Compare context before checking values, so a weaker match cannot
         # supply a quantity missing from the strongest entity/metric match.
-        matches = [(len(tokens & words), values) for words, values in evidence]
-        best_overlap = max((overlap for overlap, _ in matches), default=0)
+        matches = [
+            (len(tokens & words), text, values)
+            for text, words, values in evidence
+        ]
+        best_overlap = max((overlap for overlap, _, _ in matches), default=0)
         required_overlap = 1.0 if len(tokens) <= 3 else _CLAIM_SUPPORT_MIN_OVERLAP
         if best_overlap / len(tokens) < required_overlap:
             return False
         if not any(
             overlap == best_overlap
+            and _matching_relationship(clause, text)
             and all(
                 _quantity_matches_context(quantity, context, values, len(quantities) == 1)
                 for quantity, context in quantities
             )
-            for overlap, values in matches
+            for overlap, text, values in matches
         ):
             return False
     return True
@@ -729,6 +864,33 @@ def _extract_report_claims(trace_dict: Mapping[str, Any]) -> list[str]:
     return claims
 
 
+def _claim_clause_supported(clause: str, evidence: Sequence[_QuantifiedClause]) -> bool:
+    tokens = _quantified_tokens(clause)
+    if not tokens:
+        return False
+
+    extremes = [
+        rf"\b{re.escape(term)}\b"
+        for term in _EXTREME_CLAIM_TERMS
+        if re.search(rf"\b{re.escape(term)}\b", clause.lower())
+    ]
+    if extremes:
+        evidence = [
+            (text, words, values)
+            for text, words, values in evidence
+            if all(re.search(term, text.lower()) for term in extremes)
+        ]
+    if _QUANTITY_RE.search(clause):
+        return _quantified_claim_supported(clause, evidence)
+
+    required_overlap = 1.0 if len(tokens) <= 3 else _CLAIM_SUPPORT_MIN_OVERLAP
+    return any(
+        len(tokens & words) / len(tokens) >= required_overlap
+        and _matching_relationship(clause, text)
+        for text, words, _ in evidence
+    )
+
+
 def grade_claim_support(trace_dict: Mapping[str, Any]) -> tuple[float, list[str]]:
     """Verify report playbook steps and winning candidate summary against cited retrieved passages.
 
@@ -765,77 +927,25 @@ def grade_claim_support(trace_dict: Mapping[str, Any]) -> tuple[float, list[str]
     if not cited_passages:
         return (0.0, list(claims))
 
-    corpus_text = "\n".join(cited_passages)
-    corpus_lower = corpus_text.lower()
-    corpus_tokens = _extract_lexical_tokens(corpus_text)
     association_evidence = [_association_groups(passage) for passage in cited_passages]
-    passage_sentences = [
-        seg.strip()
+    evidence = [
+        (clause, _quantified_tokens(clause), _quantity_contexts(clause))
         for passage in cited_passages
-        for seg in re.split(r"(?<=[.!?])\s+|\n+", passage)
-        if seg.strip()
+        for segment in _grounding_clauses(passage)
+        for clause in _quantified_clauses(segment)
     ]
-    quantified_evidence = [
-        (_quantified_tokens(clause), _quantity_contexts(clause))
-        for sentence in passage_sentences
-        for clause in _quantified_clauses(sentence)
-    ]
-    negation_re = re.compile(
-        r"\b(not|no|never|cannot|can't|won't|doesn't|don't|isn't|aren't|fails?\s+to|unsupported|disabled|without|avoid)\b"
-    )
 
     unsupported: list[str] = []
-    supported_count = 0
-
     for claim in claims:
-        claim_lower = claim.lower()
-
-        # 1. Extreme guarantee/superlative terms in a claim must be grounded in cited text.
-        has_ungrounded_extreme = any(
-            re.search(rf"\b{re.escape(term)}\b", claim_lower)
-            and not re.search(rf"\b{re.escape(term)}\b", corpus_lower)
-            for term in _EXTREME_CLAIM_TERMS
-        )
-        if has_ungrounded_extreme:
+        clauses = _grounding_clauses(claim)
+        if (
+            not clauses
+            or _has_reversed_associations(claim, association_evidence)
+            or not all(_claim_clause_supported(clause, evidence) for clause in clauses)
+        ):
             unsupported.append(claim)
-            continue
 
-        # 2. Every numeric quantity/unit assertion must match cited retrieved passages.
-        if not _quantified_claim_supported(claim, quantified_evidence):
-            unsupported.append(claim)
-            continue
-
-        # 3. Substantive lexical overlap must clear the grounding threshold.
-        claim_tokens = _extract_lexical_tokens(claim)
-        if not claim_tokens:
-            unsupported.append(claim)
-            continue
-        if not _QUANTITY_RE.search(claim):
-            overlap_ratio = len(claim_tokens & corpus_tokens) / len(claim_tokens)
-            if overlap_ratio < _CLAIM_SUPPORT_MIN_OVERLAP:
-                unsupported.append(claim)
-                continue
-
-        if _has_reversed_associations(claim, association_evidence):
-            unsupported.append(claim)
-            continue
-
-        # Polarity check: reject claims contradicted by the best-matching retrieved sentence.
-        claim_negated = bool(negation_re.search(claim_lower))
-        if passage_sentences:
-            best_sentence = max(
-                passage_sentences,
-                key=lambda s: len(claim_tokens.intersection(_extract_lexical_tokens(s))),
-            )
-            best_overlap = len(claim_tokens.intersection(_extract_lexical_tokens(best_sentence))) / len(claim_tokens)
-            if best_overlap >= _CLAIM_SUPPORT_MIN_OVERLAP:
-                sentence_negated = bool(negation_re.search(best_sentence.lower()))
-                if claim_negated != sentence_negated:
-                    unsupported.append(claim)
-                    continue
-
-        supported_count += 1
-
+    supported_count = len(claims) - len(unsupported)
     return (supported_count / len(claims), unsupported)
 
 

@@ -609,3 +609,106 @@ def test_quantity_support_preserves_entity_and_metric(
         "report": {"playbook_steps": [supported, unsupported], "cited_urls": [url]},
     }
     assert grade_claim_support(trace) == (0.5, [unsupported])
+
+
+@pytest.mark.parametrize(
+    ("evidence", "supported", "unsupported"),
+    [
+        ("Caching increases latency.", "Caching raises latency.", "Caching reduces latency."),
+        (
+            "Caching improves throughput. Batching reduces latency.",
+            "Batching cuts latency.",
+            "Caching reduces latency.",
+        ),
+        (
+            "Caching improves throughput and batching reduces latency.",
+            "Caching boosts throughput.",
+            "Caching reduces latency.",
+        ),
+        (
+            "Caching lowers latency by 10%. Batching raises throughput by 10%.",
+            "Caching cuts latency by 10 percent.",
+            "Caching increases latency by 10 percent.",
+        ),
+        (
+            "Caching improves throughput by 10%. Batching reduces latency by 10%.",
+            "Batching decreases latency by 10 percent.",
+            "Caching reduces latency by 10 percent.",
+        ),
+        (
+            "Caching does not lower latency by 10%.",
+            "Caching never cuts latency by 10 percent.",
+            "Caching reduces latency by 10 percent.",
+        ),
+        (
+            "Caching increases latency and lowers cost.",
+            "Caching reduces cost.",
+            "Caching lowers latency.",
+        ),
+        (
+            "Caching improves throughput and request batching reduces latency.",
+            "Request batching cuts latency.",
+            "Caching reduces latency.",
+        ),
+        (
+            "Caching increases latency by 10% and lowers cost by 10%.",
+            "Caching reduces cost by 10 percent.",
+            "Caching lowers latency by 10 percent.",
+        ),
+        (
+            "Caching improves request throughput under heavy load. "
+            "Batching reduces request latency under heavy load.",
+            "Batching lowers request latency under heavy load.",
+            "Caching reduces request latency under heavy load.",
+        ),
+        (
+            "Alpha runs faster than Beta.",
+            "Alpha runs faster than Beta.",
+            "Beta runs faster than Alpha.",
+        ),
+        (
+            "Batching reduces request latency because caching reduces memory usage.",
+            "Batching lowers request latency.",
+            "Batching reduces memory usage.",
+        ),
+        (
+            "Batching reduces latency although caching never reduces request overhead.",
+            "Batching cuts latency.",
+            "Batching never reduces latency.",
+        ),
+        (
+            "Batching and caching reduce latency.",
+            "Batching reduces latency.",
+            "Batching increases latency.",
+        ),
+        (
+            "Caching improves throughput while reducing latency.",
+            "Caching cuts latency.",
+            "Caching cuts throughput.",
+        ),
+        (
+            "Caching increases precision, reducing recall.",
+            "Caching raises precision.",
+            "Caching raises recall.",
+        ),
+        ("Alpha runs faster than Beta.", "Alpha runs faster than Beta.", "Alpha runs slower than Beta."),
+        ("Alpha has higher throughput.", "Alpha has higher throughput.", "Alpha has lower throughput."),
+        (
+            "Latency is lowered by caching.",
+            "Caching cuts latency.",
+            "Caching raises latency.",
+        ),
+        ("Caching enables streaming.", "Caching allows streaming.", "Caching disables streaming."),
+        ("Caching supports streaming.", "Caching supports streaming.", "Caching breaks streaming."),
+        ("Caching enhances throughput.", "Caching improves throughput.", "Caching degrades throughput."),
+    ],
+)
+def test_claim_support_requires_coherent_relationship(
+    evidence: str, supported: str, unsupported: str
+) -> None:
+    url = "https://bench.example.test/cache"
+    trace = {
+        "retrieved_evidence": [{"url": url, "text": evidence}],
+        "report": {"playbook_steps": [supported, unsupported], "cited_urls": [url]},
+    }
+    assert grade_claim_support(trace) == (0.5, [unsupported])
