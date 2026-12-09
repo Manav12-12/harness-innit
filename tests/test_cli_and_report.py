@@ -612,3 +612,56 @@ def test_gate_rejects_fractional_and_infinite_trials_per_case_with_exit_2(tmp_pa
 
     assert main(["gate", "--baseline", str(valid), "--candidate", str(bad_float)]) == 2
     assert main(["gate", "--baseline", str(valid), "--candidate", str(bad_inf)]) == 2
+
+
+@pytest.mark.parametrize(
+    ("evidence", "supported", "unsupported"),
+    [
+        (
+            "Alpha serves 90 requests/sec, while Beta serves 120 requests/sec.",
+            "Alpha serves 90 requests/sec.",
+            "Alpha serves 120 requests/sec.",
+        ),
+        (
+            "Alpha serves 90 requests/sec. Beta serves 120 requests/sec.",
+            "Alpha serves 90 requests/sec.",
+            "Alpha serves 120 requests/sec.",
+        ),
+        (
+            "Alpha's revenue change was \u22125 percent.",
+            "Alpha's revenue change was -5%.",
+            "Alpha's revenue change was +5%.",
+        ),
+        (
+            "Alpha's revenue change was +5 percent.",
+            "Alpha's revenue change was 5%.",
+            "Alpha's revenue change was -5%.",
+        ),
+    ],
+)
+def test_cli_replay_claim_support_binds_quantities(
+    tmp_path: Path, evidence: str, supported: str, unsupported: str
+) -> None:
+    ds = load_dataset(DEFAULT_DATASET_PATH)
+    case = ds.cases[0]
+    url = "https://bench.example.test/results"
+    trace = SimulatedModeAdapter("full_convergence").run_case(case, "full_convergence", 0)
+    trace["retrieved_evidence"] = [{"url": url, "text": evidence}]
+    trace["report"] = {
+        "winner_id": case.expected_winner_ids[0],
+        "playbook_steps": [supported, unsupported],
+        "cited_urls": [url],
+    }
+    (tmp_path / f"{case.case_id}_trial_0.json").write_text(
+        json.dumps(trace), encoding="utf-8"
+    )
+
+    assert main([
+        "run", "--adapter", "replay", "--trace-dir", str(tmp_path),
+        "--dataset", str(DEFAULT_DATASET_PATH), "--limit", "1",
+        "--configs", "full_convergence", "--trials", "1", "--out-dir", str(tmp_path),
+    ]) == EXIT_PASS
+    suite = load_suite_result(tmp_path / "full_convergence.json")
+    grade = suite.cases[0].trials[0].deterministic
+    assert grade.unsupported_claims == [unsupported]
+    assert grade.claim_support_score == 0.5

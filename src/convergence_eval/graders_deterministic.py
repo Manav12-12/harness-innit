@@ -263,7 +263,9 @@ _TIME_TO_SECONDS: dict[str, float] = {
 
 _QUANTITY_RE = re.compile(
     r"(?<![A-Za-z0-9_])"
+    r"(?P<sign>[+\-\u2212])?"
     r"(?P<currency>\$)?"
+    r"(?(currency)(?P<currency_sign>[+\-\u2212])?)"
     r"(?P<number>\d{1,3}(?:,\d{3})+|\d+)(?P<decimal>\.\d+)?"
     r"(?:"
     r"(?P<attached_sep>[-]?)(?P<attached_unit>%|tokens/sec|tokens/s|tok/s|tok/sec|"
@@ -491,8 +493,13 @@ def _extract_lexical_tokens(text: str) -> set[str]:
     return tokens
 
 
-def _extract_quantities(text: str) -> list[tuple[float, str]]:
-    quantities: list[tuple[float, str]] = []
+_Quantity = tuple[float, str]
+_QuantityContext = tuple[_Quantity, set[str]]
+_QuantifiedClause = tuple[set[str], list[_QuantityContext]]
+
+
+def _quantity_occurrences(text: str) -> list[tuple[re.Match[str], _Quantity]]:
+    quantities: list[tuple[re.Match[str], _Quantity]] = []
     for match in _QUANTITY_RE.finditer(text):
         num_str = match.group("number").replace(",", "")
         dec_str = match.group("decimal") or ""
@@ -500,6 +507,10 @@ def _extract_quantities(text: str) -> list[tuple[float, str]]:
             value = float(f"{num_str}{dec_str}")
         except ValueError:
             continue
+
+        sign = match.group("sign") or match.group("currency_sign")
+        if sign in ("-", "\u2212"):
+            value = -value
 
         currency = match.group("currency")
         raw_unit = (match.group("attached_unit") or match.group("spaced_unit") or "").lower()
@@ -516,20 +527,127 @@ def _extract_quantities(text: str) -> list[tuple[float, str]]:
         elif currency:
             unit = "$"
 
-        quantities.append((value, unit))
+        quantities.append((match, (value, unit)))
     return quantities
 
 
-def _quantity_is_supported(
-    claim_qty: tuple[float, str],
-    evidence_qtys: Sequence[tuple[float, str]],
+_QUANTIFIED_CLAUSE_BREAK = re.compile(
+    r";|,?\s+\b(?:but|whereas|while)\b\s+(?![a-z]+ing\b)"
+    r"|,?\s+\band\s+(?=[A-Z])"
+    r"|\s+\bacross\s+(?=[+\-\u2212]?\d)"
+)
+
+
+def _quantified_clauses(text: str) -> list[str]:
+    clauses: list[str] = []
+    start = 0
+    for boundary in _QUANTIFIED_CLAUSE_BREAK.finditer(text):
+        if _QUANTITY_RE.search(text, start, boundary.start()) and _QUANTITY_RE.search(
+            text, boundary.end()
+        ):
+            clauses.append(text[start:boundary.start()])
+            start = boundary.end()
+    clauses.append(text[start:])
+    return clauses
+
+
+_QUANTIFIED_TOKEN_ALIASES = {
+    "achiev": "reach",
+    "attain": "reach",
+    "cut": "reduc",
+}
+_LETTERED_ENTITY_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9]+)\s+([A-Z])\b")
+_QUANTITY_COORDINATOR = re.compile(r"\b(?:and|but|while|whereas)\b|[;,]")
+
+
+def _quantified_tokens(text: str) -> set[str]:
+    tokens = {
+        _QUANTIFIED_TOKEN_ALIASES.get(token, token)
+        for token in _extract_lexical_tokens(text)
+    }
+    # Keep single-letter identifiers that distinguish entities such as Model A and Model B.
+    tokens.update(
+        f"{_stem_token(label.lower())} {letter.lower()}"
+        for label, letter in _LETTERED_ENTITY_RE.findall(text)
+    )
+    return tokens
+
+
+def _quantity_contexts(clause: str) -> list[_QuantityContext]:
+    occurrences = _quantity_occurrences(clause)
+    contexts: list[_QuantityContext] = []
+    start = 0
+    for index, (match, quantity) in enumerate(occurrences):
+        end = len(clause)
+        separator = None
+        if index + 1 < len(occurrences):
+            next_start = occurrences[index + 1][0].start()
+            separator = _QUANTITY_COORDINATOR.search(clause, match.end(), next_start)
+            # A coordinator can separate adjacent metrics with a shared subject.
+            end = separator.start() if separator else match.end()
+        context = _quantified_tokens(
+            clause[start:match.start()] + " " + clause[match.end():end]
+        )
+        contexts.append((quantity, context))
+        start = separator.end() if separator else match.end()
+    return contexts
+
+
+def _quantified_claim_supported(
+    claim: str,
+    evidence: Sequence[_QuantifiedClause],
 ) -> bool:
-    c_val, c_unit = claim_qty
-    for e_val, e_unit in evidence_qtys:
-        if math.isclose(c_val, e_val, rel_tol=1e-6, abs_tol=1e-9):
-            if c_unit == e_unit or c_unit == "":
-                return True
-    return False
+    for clause in _quantified_clauses(claim):
+        quantities = _quantity_contexts(clause)
+        if not quantities:
+            continue
+        tokens = _quantified_tokens(clause)
+        if not tokens:
+            return False
+
+        # Compare context before checking values, so a weaker match cannot
+        # supply a quantity missing from the strongest entity/metric match.
+        matches = [(len(tokens & words), values) for words, values in evidence]
+        best_overlap = max((overlap for overlap, _ in matches), default=0)
+        required_overlap = 1.0 if len(tokens) <= 3 else _CLAIM_SUPPORT_MIN_OVERLAP
+        if best_overlap / len(tokens) < required_overlap:
+            return False
+        if not any(
+            overlap == best_overlap
+            and all(
+                _quantity_matches_context(quantity, context, values, len(quantities) == 1)
+                for quantity, context in quantities
+            )
+            for overlap, values in matches
+        ):
+            return False
+    return True
+
+
+def _quantity_matches_context(
+    quantity: _Quantity,
+    context: set[str],
+    evidence: Sequence[_QuantityContext],
+    single_quantity_claim: bool,
+) -> bool:
+    value, unit = quantity
+    # Bare multi-value claims can include identifiers, counts, and measured
+    # values in a different order. Their quantities still share one clause.
+    compare_local_context = bool(unit) or (
+        single_quantity_claim and all(not candidate_unit for (_, candidate_unit), _ in evidence)
+    )
+    candidates = [
+        (len(context & words) if compare_local_context else 0, candidate_value)
+        for (candidate_value, candidate_unit), words in evidence
+        if not unit or unit == candidate_unit
+    ]
+    best_overlap = max((overlap for overlap, _ in candidates), default=0)
+    return any(
+        overlap == best_overlap
+        and (value < 0) == (candidate < 0)
+        and math.isclose(value, candidate, rel_tol=1e-6, abs_tol=1e-9)
+        for overlap, candidate in candidates
+    )
 
 
 def _extract_report_claims(trace_dict: Mapping[str, Any]) -> list[str]:
@@ -605,12 +723,16 @@ def grade_claim_support(trace_dict: Mapping[str, Any]) -> tuple[float, list[str]
     corpus_text = "\n".join(cited_passages)
     corpus_lower = corpus_text.lower()
     corpus_tokens = _extract_lexical_tokens(corpus_text)
-    corpus_quantities = _extract_quantities(corpus_text)
     passage_sentences = [
         seg.strip()
         for passage in cited_passages
         for seg in re.split(r"(?<=[.!?])\s+|\n+", passage)
         if seg.strip()
+    ]
+    quantified_evidence = [
+        (_quantified_tokens(clause), _quantity_contexts(clause))
+        for sentence in passage_sentences
+        for clause in _quantified_clauses(sentence)
     ]
     negation_re = re.compile(
         r"\b(not|no|never|cannot|can't|won't|doesn't|don't|isn't|aren't|fails?\s+to|unsupported|disabled|without|avoid)\b"
@@ -633,8 +755,7 @@ def grade_claim_support(trace_dict: Mapping[str, Any]) -> tuple[float, list[str]
             continue
 
         # 2. Every numeric quantity/unit assertion must match cited retrieved passages.
-        claim_quantities = _extract_quantities(claim)
-        if any(not _quantity_is_supported(qty, corpus_quantities) for qty in claim_quantities):
+        if not _quantified_claim_supported(claim, quantified_evidence):
             unsupported.append(claim)
             continue
 
@@ -643,10 +764,11 @@ def grade_claim_support(trace_dict: Mapping[str, Any]) -> tuple[float, list[str]
         if not claim_tokens:
             unsupported.append(claim)
             continue
-        overlap_ratio = len(claim_tokens.intersection(corpus_tokens)) / len(claim_tokens)
-        if overlap_ratio < _CLAIM_SUPPORT_MIN_OVERLAP:
-            unsupported.append(claim)
-            continue
+        if not _QUANTITY_RE.search(claim):
+            overlap_ratio = len(claim_tokens & corpus_tokens) / len(claim_tokens)
+            if overlap_ratio < _CLAIM_SUPPORT_MIN_OVERLAP:
+                unsupported.append(claim)
+                continue
 
         # 4. Polarity check: reject claims contradicted by the best-matching retrieved sentence.
         claim_negated = bool(negation_re.search(claim_lower))
