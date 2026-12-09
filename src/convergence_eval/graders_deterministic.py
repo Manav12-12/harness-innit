@@ -96,9 +96,6 @@ _STOPWORDS: frozenset[str] = frozenset(
         "to",
         "under",
         "up",
-        "use",
-        "used",
-        "using",
         "versus",
         "via",
         "vs",
@@ -337,18 +334,18 @@ def canonicalize_url(raw_url: str) -> str | None:
     if not cleaned or any(ch.isspace() for ch in cleaned):
         return None
 
-    parsed = urlsplit(cleaned)
+    try:
+        parsed = urlsplit(cleaned)
+        port = parsed.port
+    except ValueError:
+        return None
+
     scheme = parsed.scheme.lower()
     if scheme not in _ALLOWED_SCHEMES:
         return None
 
     hostname = parsed.hostname
     if not hostname:
-        return None
-
-    try:
-        port = parsed.port
-    except ValueError:
         return None
 
     host_norm = hostname.lower()
@@ -368,10 +365,6 @@ def canonicalize_url(raw_url: str) -> str | None:
         netloc = f"{userinfo}{host_norm}"
 
     path = parsed.path or "/"
-    if len(path) > 1 and path.endswith("/"):
-        path = path.rstrip("/")
-        if not path:
-            path = "/"
 
     return urlunsplit((scheme, netloc, path, parsed.query, ""))
 
@@ -489,17 +482,44 @@ _DIRECTION_FORMS = {
     "enabl": "enable enables enabled enabling allow allows allowed allowing permit permits permitted permitting",
     "disabl": "disable disables disabled disabling",
     "support": "support supports supported supporting",
+}
+_ASYMMETRIC_FORMS = {
+    "require": "require requires required requiring",
+    "need": "need needs needed needing",
+    "depend": "depend_on depends_on depended_on depending_on",
+    "replace": "replace replaces replaced replacing",
+    "beat": "beat beats beaten beating",
+    "outperform": "outperform outperforms outperformed outperforming",
+    "exceed": "exceed exceeds exceeded exceeding",
+    "dominate": "dominate dominates dominated dominating",
+    "use": "use uses used using",
+    "call": "call calls called calling",
+    "trigger": "trigger triggers triggered triggering",
+    "block": "block blocks blocked blocking",
+    "cause": "cause causes caused causing",
+    "prevent": "prevent prevents prevented preventing",
     "break": "break breaks breaking broke broken",
+    "precede": "precede precedes preceded preceding",
+    "follow": "follow follows followed following",
+    "wrap": "wrap wraps wrapped wrapping",
+    "extend": "extend extends extended extending",
+    "inherit": "inherit_from inherits_from inherited_from inheriting_from",
 }
 _DIRECTION_ALIASES = {
-    form: direction for direction, forms in _DIRECTION_FORMS.items() for form in forms.split()
+    form.replace("_", " "): direction
+    for direction, forms in (_DIRECTION_FORMS | _ASYMMETRIC_FORMS).items()
+    for form in forms.split()
 }
+_HEDGE_RE = re.compile(
+    r"\b(?:may|might|could|possibly|potentially|perhaps|theoretically|unproven|unverified)\b",
+    re.IGNORECASE,
+)
 _NEGATION_RE = re.compile(
     r"\b(?:not(?!\s+only\b)|no|never|cannot|can['’]t|won['’]t|doesn['’]t|don['’]t|"
     r"isn['’]t|aren['’]t|didn['’]t|wasn['’]t|weren['’]t|fails?\s+to|unsupported|without|avoid)\b"
 )
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|[;\n]+")
-_DIRECTION_GERUNDS = "|".join(form for form in _DIRECTION_ALIASES if form.endswith("ing"))
+_DIRECTION_GERUNDS = "|".join(form for form in _DIRECTION_ALIASES if form.split()[0].endswith("ing"))
 _CONTRAST_BREAK = re.compile(
     r",?\s+\b(?:(?:but|whereas|because|although)\s+|while\s+(?!(?:"
     + _DIRECTION_GERUNDS + r")\b))",
@@ -545,8 +565,8 @@ def _grounding_clauses(text: str) -> list[str]:
                     left += " and " + right
                     continue
 
-                prefix = _AUXILIARY_END.sub("", right[:predicate.start()]).strip()
-                if prefix:
+                prefix = _HEDGE_RE.sub(" ", right[:predicate.start()])
+                if _AUXILIARY_END.sub("", prefix).strip():
                     # Preserve coordinated subjects before their first predicate.
                     if not _ACTION_PREDICATE.search(left) and (
                         len(_extract_lexical_tokens(left)) <= 2 or _QUANTITY_RE.search(prefix)
@@ -562,7 +582,12 @@ def _grounding_clauses(text: str) -> list[str]:
                     left += " and " + right
                     continue
 
-                subject = _AUXILIARY_END.sub("", left[:left_predicate.start()]).strip()
+                prefix = left[:left_predicate.start()]
+                subject = _AUXILIARY_END.sub("", _HEDGE_RE.sub(" ", prefix)).strip()
+                # The second predicate inherits uncertainty when it shares the first subject.
+                shared_hedge = _HEDGE_RE.search(prefix)
+                if shared_hedge and not _HEDGE_RE.search(right):
+                    right = f"{shared_hedge[0]} {right}"
                 clauses.append(left)
                 left = f"{subject} {right}".strip()
             if left:
@@ -583,16 +608,22 @@ _NEXT_PREDICATE = re.compile(
     r"(?:,|\b(?:and|while)\b)\s+(?=" + _DIRECTION_VERB.pattern + r")",
     re.IGNORECASE,
 )
+_SINGLE_LETTER_ENTITY = re.compile(r"\b[A-Z]\b")
 
 
-def _relationship_arguments(text: str, predicate: re.Match[str]) -> tuple[set[str], set[str]]:
+def _relationship_arguments(
+    text: str, predicate: re.Match[str], *, ordered: bool
+) -> tuple[set[str], set[str]]:
     before = text[:predicate.start()]
     after = text[predicate.end():]
     boundary = _NEXT_PREDICATE.search(after)
     if boundary:
         after = after[:boundary.start()]
     left, right = _extract_lexical_tokens(before), _extract_lexical_tokens(after)
-    if _PASSIVE_AUXILIARY.search(before) and _AGENT_PREFIX.match(after):
+    if ordered:
+        left.update(_SINGLE_LETTER_ENTITY.findall(before))
+        right.update(_SINGLE_LETTER_ENTITY.findall(after))
+    if _PASSIVE_AUXILIARY.search(_HEDGE_RE.sub(" ", before)) and _AGENT_PREFIX.match(after):
         return right, left
     return left, right
 
@@ -613,10 +644,7 @@ def _required_entity_tokens(claim: str) -> set[str]:
         subject = _SUBJECT_MODIFIER.split(text[:predicate.start()], maxsplit=1)[0]
         entities.update(_quantified_tokens(_AUXILIARY_END.sub("", subject)))
 
-    entities.update(
-        f"{_stem_token(label.lower())} {letter.lower()}"
-        for label, letter in _LETTERED_ENTITY_RE.findall(text)
-    )
+    entities.update(_lettered_entity_tokens(text))
     return entities
 
 
@@ -710,16 +738,29 @@ def _matching_relationship(claim: str, evidence: str) -> bool:
     if bool(_NEGATION_RE.search(claim.lower())) != bool(_NEGATION_RE.search(evidence.lower())):
         return False
 
+    if _HEDGE_RE.search(evidence) and not _HEDGE_RE.search(claim):
+        return False
+
     if _has_conflicting_modifiers(claim, evidence):
         return False
 
     for predicate in _DIRECTION_WORD.finditer(claim):
         direction = _DIRECTION_ALIASES[predicate[0].lower()]
-        subject, tail = _relationship_arguments(claim, predicate)
+        # Playbook recommendations often start with "Use" and have no subject.
+        if direction == "use" and predicate.start() == 0:
+            continue
+        ordered = direction in _ASYMMETRIC_FORMS
+        subject, tail = _relationship_arguments(claim, predicate, ordered=ordered)
         for candidate in _DIRECTION_WORD.finditer(evidence):
             if _DIRECTION_ALIASES[candidate[0].lower()] != direction:
                 continue
-            candidate_subject, candidate_tail = _relationship_arguments(evidence, candidate)
+            candidate_subject, candidate_tail = _relationship_arguments(
+                evidence, candidate, ordered=ordered
+            )
+            if ordered:
+                if subject <= candidate_subject and tail <= candidate_tail:
+                    break
+                continue
             if subject and candidate_subject and not subject & candidate_subject:
                 continue
             if tail and candidate_tail and not tail & candidate_tail:
@@ -736,7 +777,7 @@ def _matching_relationship(claim: str, evidence: str) -> bool:
 
 def _extract_lexical_tokens(text: str) -> set[str]:
     tokens: set[str] = set()
-    for raw in _LEXICAL_TOKEN_RE.findall(text.lower()):
+    for raw in _LEXICAL_TOKEN_RE.findall(_HEDGE_RE.sub(" ", text).lower()):
         if len(raw) < 2:
             continue
         if raw in _STOPWORDS or raw in _QUANTITY_UNIT_WORDS:
@@ -872,6 +913,16 @@ _LETTERED_ENTITY_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9]+)\s+([A-Z])\b")
 _QUANTITY_COORDINATOR = re.compile(r"\b(?:and|but|while|whereas)\b|[;,]")
 
 
+def _lettered_entity_tokens(text: str) -> set[str]:
+    return {
+        f"{_stem_token(label.lower())} {letter.lower()}"
+        for label, letter in _LETTERED_ENTITY_RE.findall(text)
+        if label.lower() not in _STOPWORDS
+        and not _DIRECTION_VERB.fullmatch(label)
+        and not _HEDGE_RE.fullmatch(label)
+    }
+
+
 def _quantified_tokens(text: str) -> set[str]:
     # Rates are compared as quantities, including their numerator dimensions.
     text = _QUANTITY_RE.sub(
@@ -882,10 +933,7 @@ def _quantified_tokens(text: str) -> set[str]:
         for token in _extract_lexical_tokens(text)
     }
     # Keep single-letter identifiers that distinguish entities such as Model A and Model B.
-    tokens.update(
-        f"{_stem_token(label.lower())} {letter.lower()}"
-        for label, letter in _LETTERED_ENTITY_RE.findall(text)
-    )
+    tokens.update(_lettered_entity_tokens(text))
     return tokens
 
 
@@ -1008,7 +1056,7 @@ def _extract_report_claims(trace_dict: Mapping[str, Any]) -> list[str]:
 
 
 _CONTENT_FILLER = re.compile(
-    r"^deploy\s+|\bcan run (?=concurrently\b|simultaneously\b)"
+    r"^(?:deploy|use)\s+|\bcan run (?=concurrently\b|simultaneously\b)"
     r"|\b(?:never|simply)\b|\bto reach (?=[+-]?\d)",
     re.IGNORECASE,
 )
@@ -1045,6 +1093,7 @@ def _evidence_clauses(passage: str) -> list[str]:
         if (
             predicate
             and continuation
+            and bool(_HEDGE_RE.search(first)) == bool(_HEDGE_RE.search(second))
             and _DIRECTION_ALIASES[predicate[0].lower()] == "enabl"
             and _DIRECTION_ALIASES.get(continuation[1].lower()) == "enabl"
         ):

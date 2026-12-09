@@ -80,7 +80,7 @@ def test_grade_citations_strict_canonical_matching_and_lookalikes() -> None:
     assert canonicalize_url("https://DOCS.Python.org:443/3/library/sqlite3.html#wal") == (
         "https://docs.python.org/3/library/sqlite3.html"
     )
-    assert canonicalize_url("http://example.org:80/docs/") == "http://example.org/docs"
+    assert canonicalize_url("http://example.org:80/docs/") == "http://example.org/docs/"
     assert canonicalize_url("not-a-valid-url") is None
     assert canonicalize_url("https://example.org:badport/path") is None
 
@@ -871,3 +871,82 @@ def test_claim_support_requires_object_in_the_matching_statement() -> None:
         "report": {"playbook_steps": [claim], "cited_urls": [url]},
     }
     assert grade_claim_support(trace) == (0.0, [claim])
+
+
+@pytest.mark.parametrize(
+    ("passage", "supported", "unsupported"),
+    [
+        ("PostgreSQL requires Redis.", "PostgreSQL requires Redis.", "Redis requires PostgreSQL."),
+        ("Redis is required by PostgreSQL.", "PostgreSQL requires Redis.", "Redis requires PostgreSQL."),
+        ("Cache A depends on Cache B.", "Cache A depends on Cache B.", "Cache B depends on Cache A."),
+        ("B is required by A.", "A requires B.", "B requires A."),
+        ("PostgreSQL may use Redis.", "PostgreSQL possibly uses Redis.", "Redis may use PostgreSQL."),
+        ("Alpha outperforms Beta.", "Alpha outperforms Beta.", "Beta outperforms Alpha."),
+        (
+            "The cache may reduce latency by 20%.",
+            "The cache might reduce latency by 20%.",
+            "The cache reduces latency by 20%.",
+        ),
+        (
+            "The cache might reduce latency by 20%.",
+            "The cache may reduce latency by 20%.",
+            "The cache reduces latency by 20%.",
+        ),
+        (
+            "The cache potentially reduces latency.",
+            "The cache possibly reduces latency.",
+            "The cache reduces latency.",
+        ),
+        (
+            "The cache may reduce latency, but it increases throughput.",
+            "It increases throughput.",
+            "The cache reduces latency.",
+        ),
+        (
+            "The cache may reduce latency and improve throughput.",
+            "The cache could improve throughput.",
+            "The cache improves throughput.",
+        ),
+    ],
+)
+def test_claim_support_preserves_predicate_direction_and_certainty(
+    passage: str, supported: str, unsupported: str
+) -> None:
+    url = "https://example.com/docs"
+    trace = {
+        "retrieved_evidence": [{"url": url, "text": passage}],
+        "report": {"playbook_steps": [supported, unsupported], "cited_urls": [url]},
+    }
+    assert grade_claim_support(trace) == (0.5, [unsupported])
+
+
+@pytest.mark.parametrize(
+    ("retrieved", "citation", "faithful"),
+    [
+        ("https://example.com/docs", "https://example.com/docs/", False),
+        ("https://example.com/docs/", "https://example.com/docs", False),
+        ("https://example.com/docs/", "https://EXAMPLE.COM:443/docs/#cache", True),
+        ("https://example.com", "https://example.com/", True),
+        ("https://[invalid", "https://[invalid", False),
+        ("https://host:badport", "https://host:badport", False),
+    ],
+)
+def test_citation_and_claim_support_require_valid_exact_urls(
+    retrieved: str, citation: str, faithful: bool
+) -> None:
+    claim = "The cache reduces latency."
+    trace = {
+        "retrieved_evidence": [{"url": retrieved, "text": claim}],
+        "report": {"playbook_steps": [claim], "cited_urls": [citation]},
+    }
+    if faithful:
+        assert grade_citations(trace) == (1.0, [])
+        assert grade_claim_support(trace) == (1.0, [])
+    else:
+        assert grade_citations(trace) == (0.0, [citation])
+        assert grade_claim_support(trace) == (0.0, [claim])
+
+
+@pytest.mark.parametrize("url", ["https://[invalid", "https://host:badport"])
+def test_canonicalize_url_rejects_malformed_authorities(url: str) -> None:
+    assert canonicalize_url(url) is None
