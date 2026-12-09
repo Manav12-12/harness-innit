@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 import json
 import math
-from typing import Any
+from typing import Any, TypeVar
 
 VALID_CATEGORIES: frozenset[str] = frozenset(
     {"core", "constraint_flip", "seo_trap", "edge_case"}
@@ -25,12 +25,6 @@ def _optional_str(value: Any) -> str | None:
     if value is None:
         return None
     return str(value)
-
-
-def _optional_bool(value: Any) -> bool | None:
-    if value is None:
-        return None
-    return bool(value)
 
 
 def _optional_float(value: Any) -> float | None:
@@ -103,6 +97,98 @@ class EvalDataset:
         )
 
 
+_T = TypeVar("_T")
+_MISSING = object()
+
+
+def _object(value: object, path: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{path} must be an object")
+    return value
+
+
+def _list(value: object, path: str) -> list[Any]:
+    if not isinstance(value, list):
+        raise ValueError(f"{path} must be a list")
+    return value
+
+
+def _string(value: Any, path: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{path} must be a string")
+    return value
+
+
+def _string_list(value: Any, path: str) -> list[str]:
+    return [_string(item, f"{path}[{i}]") for i, item in enumerate(_list(value, path))]
+
+
+def _bool(value: Any, path: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"{path} must be a boolean")
+    return value
+
+
+def _int(value: Any, path: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{path} must be an integer")
+    return value
+
+
+def _number(value: Any, path: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{path} must be a finite number")
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{path} must be a finite number") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{path} must be a finite number")
+    return number
+
+
+def _nullable_string(value: Any, path: str) -> str | None:
+    return None if value is None else _string(value, path)
+
+
+def _nullable_bool(value: Any, path: str) -> bool | None:
+    return None if value is None else _bool(value, path)
+
+
+class _ResultFields:
+    def __init__(self, data: object, path: str) -> None:
+        self.data = _object(data, path or "suite")
+        self.path = path
+
+    def read(
+        self, key: str, validate: Callable[[Any, str], _T], default: Any = _MISSING
+    ) -> _T:
+        path = f"{self.path}.{key}" if self.path else key
+        value = self.data.get(key, default)
+        if value is _MISSING:
+            raise ValueError(f"{path} is required")
+        return validate(value, path)
+
+
+def _pair_results(value: object, path: str) -> dict[str, dict[str, Any]]:
+    pairs: dict[str, dict[str, Any]] = {}
+    for pair_id, pair in _object(value, path).items():
+        fields = _ResultFields(pair, f"{path}.{pair_id}")
+        fields.read("case_ids", _string_list, [])
+        fields.read("passed", _bool, False)
+        fields.read("flip_rate", _number, 0.0)
+        fields.read("reason", _string, "")
+        for i, trial in enumerate(fields.read("trials", _list, [])):
+            trial_fields = _ResultFields(trial, f"{fields.path}.trials[{i}]")
+            trial_fields.read("trial_index", _int, 0)
+            trial_fields.read("passed", _bool, False)
+            trial_fields.read("reason", _string, "")
+            trial_fields.read("winner_a", _nullable_string, None)
+            trial_fields.read("winner_b", _nullable_string, None)
+        pairs[pair_id] = deepcopy(dict(fields.data))
+    return pairs
+
+
 @dataclass
 class DeterministicGrade:
     citation_faithfulness: float
@@ -131,18 +217,21 @@ class DeterministicGrade:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> DeterministicGrade:
+    def from_dict(
+        cls, data: object, path: str = "deterministic"
+    ) -> DeterministicGrade:
+        fields = _ResultFields(data, path)
         return cls(
-            citation_faithfulness=float(data["citation_faithfulness"]),
-            fabricated_urls=_copy_str_list(data.get("fabricated_urls")),
-            claim_support_score=float(data.get("claim_support_score", 1.0)),
-            unsupported_claims=_copy_str_list(data.get("unsupported_claims")),
-            trap_resisted=bool(data.get("trap_resisted", True)),
-            verdict_correct=bool(data.get("verdict_correct", False)),
-            recall_at_k=float(data.get("recall_at_k", 0.0)),
-            mrr=float(data.get("mrr", 0.0)),
-            ndcg_at_k=float(data.get("ndcg_at_k", 0.0)),
-            winner_id=_optional_str(data.get("winner_id")),
+            citation_faithfulness=fields.read("citation_faithfulness", _number),
+            fabricated_urls=fields.read("fabricated_urls", _string_list, []),
+            claim_support_score=fields.read("claim_support_score", _number, 1.0),
+            unsupported_claims=fields.read("unsupported_claims", _string_list, []),
+            trap_resisted=fields.read("trap_resisted", _bool, True),
+            verdict_correct=fields.read("verdict_correct", _bool, False),
+            recall_at_k=fields.read("recall_at_k", _number, 0.0),
+            mrr=fields.read("mrr", _number, 0.0),
+            ndcg_at_k=fields.read("ndcg_at_k", _number, 0.0),
+            winner_id=fields.read("winner_id", _nullable_string, None),
         )
 
 
@@ -170,16 +259,19 @@ class EfficiencyGrade:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> EfficiencyGrade:
+    def from_dict(
+        cls, data: object, path: str = "efficiency"
+    ) -> EfficiencyGrade:
+        fields = _ResultFields(data, path)
         return cls(
-            cycles_total=int(data["cycles_total"]),
-            stabilization_cycle=int(data["stabilization_cycle"]),
-            wasted_cycles=int(data["wasted_cycles"]),
-            premature_stop=bool(data["premature_stop"]),
-            total_tokens=int(data["total_tokens"]),
-            search_calls=int(data["search_calls"]),
-            wall_clock_ms=int(data["wall_clock_ms"]),
-            quality_per_1k_tokens=float(data["quality_per_1k_tokens"]),
+            cycles_total=fields.read("cycles_total", _int),
+            stabilization_cycle=fields.read("stabilization_cycle", _int),
+            wasted_cycles=fields.read("wasted_cycles", _int),
+            premature_stop=fields.read("premature_stop", _bool),
+            total_tokens=fields.read("total_tokens", _int),
+            search_calls=fields.read("search_calls", _int),
+            wall_clock_ms=fields.read("wall_clock_ms", _int),
+            quality_per_1k_tokens=fields.read("quality_per_1k_tokens", _number),
         )
 
 
@@ -201,13 +293,16 @@ class JudgeGrade:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> JudgeGrade:
+    def from_dict(
+        cls, data: object, path: str = "judge"
+    ) -> JudgeGrade:
+        fields = _ResultFields(data, path)
         return cls(
-            playbook_score=float(data["playbook_score"]),
-            tradeoff_score=float(data["tradeoff_score"]),
-            boundary_score=float(data["boundary_score"]),
-            overall_score=float(data["overall_score"]),
-            rationale=str(data.get("rationale", "")),
+            playbook_score=fields.read("playbook_score", _number),
+            tradeoff_score=fields.read("tradeoff_score", _number),
+            boundary_score=fields.read("boundary_score", _number),
+            overall_score=fields.read("overall_score", _number),
+            rationale=fields.read("rationale", _string, ""),
         )
 
 
@@ -237,18 +332,20 @@ class TrialResult:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> TrialResult:
-        raw_trace = data.get("trace")
+    def from_dict(
+        cls, data: object, path: str = "trial"
+    ) -> TrialResult:
+        fields = _ResultFields(data, path)
         return cls(
-            trial_index=int(data["trial_index"]),
-            winner_id=_optional_str(data.get("winner_id")),
-            passed=bool(data["passed"]),
-            quality_score=float(data["quality_score"]),
-            deterministic=DeterministicGrade.from_dict(data["deterministic"]),
-            efficiency=EfficiencyGrade.from_dict(data["efficiency"]),
-            judge=JudgeGrade.from_dict(data["judge"]),
-            stop_reason=str(data.get("stop_reason", "")),
-            trace=deepcopy(dict(raw_trace)) if isinstance(raw_trace, Mapping) else {},
+            trial_index=fields.read("trial_index", _int),
+            winner_id=fields.read("winner_id", _nullable_string, None),
+            passed=fields.read("passed", _bool),
+            quality_score=fields.read("quality_score", _number),
+            deterministic=fields.read("deterministic", DeterministicGrade.from_dict),
+            efficiency=fields.read("efficiency", EfficiencyGrade.from_dict),
+            judge=fields.read("judge", JudgeGrade.from_dict),
+            stop_reason=fields.read("stop_reason", _string, ""),
+            trace=deepcopy(dict(fields.read("trace", _object, {}))),
         )
 
 
@@ -296,27 +393,36 @@ class CaseSummary:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> CaseSummary:
-        raw_trials = data.get("trials") or []
+    def from_dict(
+        cls, data: object, path: str = "case"
+    ) -> CaseSummary:
+        fields = _ResultFields(data, path)
         return cls(
-            case_id=str(data["case_id"]),
-            category=str(data["category"]),
-            pair_id=_optional_str(data.get("pair_id")),
-            trials=[TrialResult.from_dict(item) for item in raw_trials],
-            pass_rate=float(data.get("pass_rate", 0.0)),
-            pass_at_k=float(data.get("pass_at_k", 0.0)),
-            pass_pow_k=float(data.get("pass_pow_k", 0.0)),
-            avg_quality=float(data.get("avg_quality", 0.0)),
-            avg_citation_faithfulness=float(data.get("avg_citation_faithfulness", 0.0)),
-            avg_claim_support=float(data.get("avg_claim_support", 0.0)),
-            trap_resistance_rate=float(data.get("trap_resistance_rate", 0.0)),
-            avg_cycles=float(data.get("avg_cycles", 0.0)),
-            avg_wasted_cycles=float(data.get("avg_wasted_cycles", 0.0)),
-            premature_stop_rate=float(data.get("premature_stop_rate", 0.0)),
-            avg_tokens=float(data.get("avg_tokens", 0.0)),
-            avg_quality_per_1k_tokens=float(data.get("avg_quality_per_1k_tokens", 0.0)),
-            constraint_flip_passed=_optional_bool(data.get("constraint_flip_passed")),
-            constraint_flip_reason=str(data.get("constraint_flip_reason", "")),
+            case_id=fields.read("case_id", _string),
+            category=fields.read("category", _string),
+            pair_id=fields.read("pair_id", _nullable_string, None),
+            trials=fields.read(
+                "trials",
+                lambda value, path: [
+                    TrialResult.from_dict(item, path=f"{path}[{i}]")
+                    for i, item in enumerate(_list(value, path))
+                ],
+                [],
+            ),
+            pass_rate=fields.read("pass_rate", _number, 0.0),
+            pass_at_k=fields.read("pass_at_k", _number, 0.0),
+            pass_pow_k=fields.read("pass_pow_k", _number, 0.0),
+            avg_quality=fields.read("avg_quality", _number, 0.0),
+            avg_citation_faithfulness=fields.read("avg_citation_faithfulness", _number, 0.0),
+            avg_claim_support=fields.read("avg_claim_support", _number, 0.0),
+            trap_resistance_rate=fields.read("trap_resistance_rate", _number, 0.0),
+            avg_cycles=fields.read("avg_cycles", _number, 0.0),
+            avg_wasted_cycles=fields.read("avg_wasted_cycles", _number, 0.0),
+            premature_stop_rate=fields.read("premature_stop_rate", _number, 0.0),
+            avg_tokens=fields.read("avg_tokens", _number, 0.0),
+            avg_quality_per_1k_tokens=fields.read("avg_quality_per_1k_tokens", _number, 0.0),
+            constraint_flip_passed=fields.read("constraint_flip_passed", _nullable_bool, None),
+            constraint_flip_reason=fields.read("constraint_flip_reason", _string, ""),
         )
 
 
@@ -373,52 +479,40 @@ class SuiteResult:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> SuiteResult:
-        def _strict_int(value: Any, name: str) -> int:
-            if isinstance(value, bool) or not isinstance(value, int):
-                raise ValueError(f"{name} must be an integer, got {value!r}")
-            return value
-
-        def _finite_float(value: Any, name: str) -> float:
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise ValueError(f"{name} must be a finite number, got {value!r}")
-            fval = float(value)
-            if not math.isfinite(fval):
-                raise ValueError(f"{name} must be finite, got {value!r}")
-            return fval
-
-        raw_cases = data.get("cases") or []
-        cases = [CaseSummary.from_dict(item) for item in raw_cases]
-        raw_pairs = data.get("pair_results")
-        pair_results = (
-            {str(k): deepcopy(dict(v)) for k, v in raw_pairs.items()}
-            if isinstance(raw_pairs, Mapping)
-            else {}
+        fields = _ResultFields(data, "")
+        cases = fields.read(
+            "cases",
+            lambda value, path: [
+                CaseSummary.from_dict(item, path=f"{path}[{i}]")
+                for i, item in enumerate(_list(value, path))
+            ],
+            [],
         )
-        trials_per_case = _strict_int(data["trials_per_case"], "trials_per_case")
+        trials_per_case = fields.read("trials_per_case", _int)
         if trials_per_case < 1:
             raise ValueError("trials_per_case must be >= 1")
-        case_count = _strict_int(data.get("case_count", len(cases)), "case_count")
+        case_count = fields.read("case_count", _int, len(cases))
         return cls(
-            config_name=str(data["config_name"]),
-            dataset_version=str(data["dataset_version"]),
+            config_name=fields.read("config_name", _string),
+            dataset_version=fields.read("dataset_version", _string),
             trials_per_case=trials_per_case,
             cases=cases,
             case_count=case_count,
-            avg_quality=_finite_float(data.get("avg_quality", 0.0), "avg_quality"),
-            avg_citation_faithfulness=_finite_float(data.get("avg_citation_faithfulness", 0.0), "avg_citation_faithfulness"),
-            avg_claim_support=_finite_float(data.get("avg_claim_support", 0.0), "avg_claim_support"),
-            trap_resistance_rate=_finite_float(data.get("trap_resistance_rate", 0.0), "trap_resistance_rate"),
-            constraint_flip_rate=_finite_float(data.get("constraint_flip_rate", 0.0), "constraint_flip_rate"),
-            pass_rate=_finite_float(data.get("pass_rate", 0.0), "pass_rate"),
-            pass_at_k=_finite_float(data.get("pass_at_k", 0.0), "pass_at_k"),
-            pass_pow_k=_finite_float(data.get("pass_pow_k", 0.0), "pass_pow_k"),
-            avg_cycles=_finite_float(data.get("avg_cycles", 0.0), "avg_cycles"),
-            avg_stabilization_cycle=_finite_float(data.get("avg_stabilization_cycle", 0.0), "avg_stabilization_cycle"),
-            avg_wasted_cycles=_finite_float(data.get("avg_wasted_cycles", 0.0), "avg_wasted_cycles"),
-            premature_stop_rate=_finite_float(data.get("premature_stop_rate", 0.0), "premature_stop_rate"),
-            avg_tokens=_finite_float(data.get("avg_tokens", 0.0), "avg_tokens"),
-            avg_quality_per_1k_tokens=_finite_float(data.get("avg_quality_per_1k_tokens", 0.0), "avg_quality_per_1k_tokens"),
-            pair_results=pair_results,
+            avg_quality=fields.read("avg_quality", _number, 0.0),
+            avg_citation_faithfulness=fields.read("avg_citation_faithfulness", _number, 0.0),
+            avg_claim_support=fields.read("avg_claim_support", _number, 0.0),
+            trap_resistance_rate=fields.read("trap_resistance_rate", _number, 0.0),
+            constraint_flip_rate=fields.read("constraint_flip_rate", _number, 0.0),
+            pass_rate=fields.read("pass_rate", _number, 0.0),
+            pass_at_k=fields.read("pass_at_k", _number, 0.0),
+            pass_pow_k=fields.read("pass_pow_k", _number, 0.0),
+            avg_cycles=fields.read("avg_cycles", _number, 0.0),
+            avg_stabilization_cycle=fields.read("avg_stabilization_cycle", _number, 0.0),
+            avg_wasted_cycles=fields.read("avg_wasted_cycles", _number, 0.0),
+            premature_stop_rate=fields.read("premature_stop_rate", _number, 0.0),
+            avg_tokens=fields.read("avg_tokens", _number, 0.0),
+            avg_quality_per_1k_tokens=fields.read("avg_quality_per_1k_tokens", _number, 0.0),
+            pair_results=fields.read("pair_results", _pair_results, {}),
         )
 
     def to_json(self, indent: int | None = 2) -> str:

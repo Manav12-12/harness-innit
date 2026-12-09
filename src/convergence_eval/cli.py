@@ -270,11 +270,11 @@ def _cmd_gate(args: argparse.Namespace) -> int:
     try:
         baseline = load_suite_result(args.baseline)
         candidate = load_suite_result(args.candidate)
-        diff = compare_suites(baseline, candidate)
-    except (SuiteSchemaError, FileNotFoundError, ValueError, TypeError, OverflowError, OSError) as exc:
+    except (SuiteSchemaError, OSError, UnicodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INVALID_INPUT
 
+    diff = compare_suites(baseline, candidate)
     thresholds = GateThresholds(
         max_quality_drop=args.max_quality_drop,
         min_citation_faithfulness=args.min_citation_faithfulness,
