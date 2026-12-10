@@ -57,9 +57,9 @@
       "review_required": true,
       "execution": {
         "agent_mode": "investigation",
-        "provider": "codex",
+        "provider": "agy",
         "instructions": {
-          "objective": "Audit the assembled convergence-eval-harness candidate against docs/implementation-plan.md. Verify: (1) grade_claim_support actually checks retrieved passage text against report claims (not just URL presence), (2) grade_efficiency counts a cycle resolving a substantive objection (objections_resolved > 0) as useful rather than wasted even if ranking stays unchanged, (3) tests/test_e2e_eff_research_cli.py runs the real eff-research CLI end-to-end alongside simulated tests, (4) pass^k, Cohen's kappa, and Spearman rho handle edge cases cleanly, and (5) CI gate returns 0/1/2 deterministically. Report any defects concisely."
+          "objective": "Audit the assembled convergence-eval-harness candidate against docs/implementation-plan.md. Verify: (1) grade_claim_support actually checks retrieved passage text against report claims (not just URL presence), (2) grade_efficiency counts a cycle resolving a substantive objection (objections_resolved > 0) as useful rather than wasted even if ranking stays unchanged, (3) tests/test_e2e_eff_research_cli.py runs the real eff-research CLI end-to-end alongside simulated tests, (4) pass^k, Cohen's kappa, and Spearman rho handle edge cases cleanly, and (5) CI gate returns 0/1/2 deterministically. Do NOT modify any repository files. Return raw JSON with keys: verdict (PASS|FAIL|INCONCLUSIVE|BLOCKED), summary, findings."
         },
         "limits": {
           "timeout_seconds": 300
