@@ -1,6 +1,6 @@
 ---
 version: 1
-project: convergence-eval-harness
+project: harness-innit
 default_provider: agy
 protected_paths:
   - WORKFLOW.md
@@ -38,7 +38,7 @@ prerequisite_authority:
 acceptance_path: acceptance.json
 ---
 
-# Convergence Eval Harness Workflow Policy
+# harness-innit Workflow Policy
 
 Implement every task according to `docs/implementation-plan.md` using TDD inside your isolated Git checkout.
 Do not modify protected policy, acceptance, or plan files.

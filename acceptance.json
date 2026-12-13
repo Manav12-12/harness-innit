@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "project": "convergence-eval-harness",
-  "description": "Project acceptance specification for convergence-eval-harness including real eff-research CLI E2E verification.",
+  "project": "harness-innit",
+  "description": "Project acceptance specification for harness-innit including real eff-research CLI E2E verification.",
   "readiness_categories": ["unit", "build", "security"],
   "checks": [
     {

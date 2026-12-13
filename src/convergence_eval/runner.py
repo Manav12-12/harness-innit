@@ -27,9 +27,11 @@ from convergence_eval.models import (
 VALID_MODES: frozenset[str] = frozenset(
     {"single_step", "no_adversarial", "full_convergence"}
 )
-DEFAULT_EFF_RESEARCH_PROJECT = "/home/sugoi/Projects/efficiency-research-agent"
-DEFAULT_EFF_RESEARCH_BINARY = (
-    "/home/sugoi/Projects/efficiency-research-agent/.venv/bin/eff-research"
+_WORKSPACE_PARENT = Path(__file__).resolve().parents[3]
+DEFAULT_EFF_RESEARCH_PROJECT = str(_WORKSPACE_PARENT / "Efficiency-infinite")
+_LEGACY_EFF_RESEARCH_PROJECT = _WORKSPACE_PARENT / "efficiency-research-agent"
+DEFAULT_EFF_RESEARCH_BINARY = str(
+    _WORKSPACE_PARENT / "Efficiency-infinite" / ".venv" / "bin" / "eff-research"
 )
 _STRIP_SUBPROCESS_ENV_KEYS = ("VIRTUAL_ENV", "PYTHONHOME", "__PYVENV_LAUNCHER__")
 
@@ -106,15 +108,15 @@ class TraceReplayAdapter:
 
 
 def resolve_eff_research_project(project: str | Path | None = None) -> Path | None:
-    """Resolve an efficiency-research-agent checkout directory honoring EFF_RESEARCH_PROJECT."""
+    """Resolve an Efficiency-infinite checkout directory honoring EFF_RESEARCH_PROJECT."""
     if project is not None and str(project).strip():
         return Path(project).expanduser().resolve()
     env_project = os.environ.get("EFF_RESEARCH_PROJECT", "").strip()
     if env_project:
         return Path(env_project).expanduser().resolve()
-    default_path = Path(DEFAULT_EFF_RESEARCH_PROJECT)
-    if (default_path / "pyproject.toml").is_file() and (default_path / "uv.lock").is_file():
-        return default_path.resolve()
+    for candidate in (Path(DEFAULT_EFF_RESEARCH_PROJECT), _LEGACY_EFF_RESEARCH_PROJECT):
+        if (candidate / "pyproject.toml").is_file() and (candidate / "uv.lock").is_file():
+            return candidate.resolve()
     return None
 
 

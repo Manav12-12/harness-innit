@@ -324,7 +324,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="conv-eval",
         description=(
-            "Convergence Eval Harness CLI for benchmarking efficiency-research-agent "
+            "harness-innit (conv-eval) CLI for benchmarking Efficiency-infinite "
             "on verdict quality, grounding, and meta-convergence efficiency."
         ),
     )
@@ -375,7 +375,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--eff-research-project",
         default=None,
-        help="Path to efficiency-research-agent checkout to invoke via uv (used with --adapter cli).",
+        help="Path to Efficiency-infinite checkout to invoke via uv (used with --adapter cli).",
     )
     run_parser.add_argument(
         "--provider",

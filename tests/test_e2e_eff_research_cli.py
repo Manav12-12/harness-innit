@@ -33,7 +33,7 @@ def _locate_eff_research_target() -> tuple[str, Path | None]:
 
     project_path = resolve_eff_research_project()
     assert project_path is not None and (project_path / "uv.lock").is_file(), (
-        f"Real efficiency-research-agent uv checkout not found at {DEFAULT_EFF_RESEARCH_PROJECT}. "
+        f"Real Efficiency-infinite uv checkout not found at {DEFAULT_EFF_RESEARCH_PROJECT}. "
         "Set EFF_RESEARCH_PROJECT or EFF_RESEARCH_BIN if installed elsewhere."
     )
     return "eff-research", project_path
